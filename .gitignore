@@ -1,0 +1,26 @@
+# Gradle & Build artifacts
+.gradle/
+build/
+*.iml
+
+# Secret Keystores and Properties (CRITICAL: NEVER COMMIT)
+*.keystore
+*.jks
+keystore.properties
+local.properties
+
+# Pocketdev internal & attachments
+.pocketdev/
+attachments/
+
+# IDE files
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Keep release distribution APK
+!release/
+!release/MultitaskLauncher-v1.0-release.apk

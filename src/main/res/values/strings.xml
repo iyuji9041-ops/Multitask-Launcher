@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Multitask Launcher</string>
+    <string name="overlay_service_title">Multitask Launcher Active</string>
+    <string name="overlay_service_desc">Floating edge bubble is running. Tap to multitask.</string>
+    <string name="action_stop_service">Stop Overlay</string>
+    <string name="action_toggle_mode">Toggle Mode</string>
+    <string name="mode_floating">Floating Window (Freeform)</string>
+    <string name="mode_split_screen">Split Screen</string>
+    <string name="accessibility_service_description">Used only to trigger Android\'s built-in split-screen action when you choose Split Screen mode. Reads no screen content.</string>
+</resources>

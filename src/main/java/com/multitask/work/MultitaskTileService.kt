@@ -1,0 +1,86 @@
+package com.multitask.work
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+
+/**
+ * Lets the user flip the floating bubble on/off directly from the Quick Settings shade,
+ * without opening the app -- the "quick toggle" Smart Edge also exposes for its sidebar.
+ */
+class MultitaskTileService : TileService() {
+
+    override fun onStartListening() {
+        super.onStartListening()
+        refreshTile()
+    }
+
+    private fun refreshTile() {
+        val tile = qsTile ?: return
+        val hasOverlayPermission = Settings.canDrawOverlays(this)
+        val isRunning = FloatingService.isRunning
+
+        tile.label = "Multitask Launcher"
+        when {
+            isRunning -> {
+                tile.state = Tile.STATE_ACTIVE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Running"
+            }
+            !hasOverlayPermission -> {
+                tile.state = Tile.STATE_INACTIVE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Permission needed"
+            }
+            else -> {
+                tile.state = Tile.STATE_INACTIVE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Stopped"
+            }
+        }
+        tile.updateTile()
+    }
+
+    override fun onClick() {
+        super.onClick()
+
+        if (!Settings.canDrawOverlays(this)) {
+            // Can't start the overlay without this permission -- send the user to the
+            // dashboard to grant it rather than failing silently.
+            val openApp = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startActivityAndCollapse(openApp)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivity(openApp)
+            }
+            return
+        }
+
+        // Instant optimistic tile update for zero-delay visual response
+        val willRun = !FloatingService.isRunning
+        val tile = qsTile
+        if (tile != null) {
+            tile.state = if (willRun) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.subtitle = if (willRun) "Running" else "Stopped"
+            }
+            tile.updateTile()
+        }
+
+        val serviceIntent = Intent(this, FloatingService::class.java).apply {
+            action = if (willRun) FloatingService.ACTION_START else FloatingService.ACTION_STOP
+        }
+
+        if (willRun) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+        } else {
+            startService(serviceIntent)
+        }
+    }
+}

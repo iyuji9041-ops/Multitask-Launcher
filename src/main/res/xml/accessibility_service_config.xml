@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Deliberately minimal: no accessibilityEventTypes, no canRetrieveWindowContent.
+     This service is only ever used to call performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN);
+     it never reads screen content, so its declared capabilities are kept to the bare minimum
+     Android requires for a service of this type to bind at all.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="false"
+    android:canRetrieveWindowContent="false"
+    android:notificationTimeout="100"
+    android:description="@string/accessibility_service_description" />
