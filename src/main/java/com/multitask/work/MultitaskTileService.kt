@@ -60,7 +60,13 @@ class MultitaskTileService : TileService() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startActivityAndCollapse(openApp)
+                val pending = android.app.PendingIntent.getActivity(
+                    this,
+                    0,
+                    openApp,
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                startActivityAndCollapse(pending)
             } else {
                 @Suppress("DEPRECATION")
                 startActivity(openApp)
