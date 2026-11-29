@@ -1,0 +1,457 @@
+package com.multitask.work.ui.tabs
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.multitask.work.LauncherPreferences
+import com.multitask.work.MultitaskAccessibilityService
+import com.multitask.work.R
+import com.multitask.work.WindowLaunchHelper
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsTab(
+    hasOverlayPermission: Boolean,
+    hasAccessibilityPermission: Boolean,
+    diagnostic: WindowLaunchHelper.FreeformDiagnostic,
+    contentPadding: PaddingValues,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestAccessibilityPermission: () -> Unit
+) {
+    val context = LocalContext.current
+    var showBatteryTips by remember { mutableStateOf(false) }
+    var showA11yDialog by remember { mutableStateOf(false) }
+
+    var isRightEdge by remember { mutableStateOf(LauncherPreferences.isEdgeBarOnRight(context)) }
+    var yFraction by remember { mutableFloatStateOf(LauncherPreferences.getEdgeBarYFraction(context)) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .padding(contentPadding)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Edge Handle Appearance & Docking
+            SettingsSectionCard(title = "Edge Handle Dock & Position") {
+                SettingsToggleRow(
+                    title = "Dock on Right Screen Edge",
+                    subtitle = if (isRightEdge) "Edge handle is docked to the right edge" else "Edge handle is docked to the left edge",
+                    checked = isRightEdge,
+                    onCheckedChange = { onRight ->
+                        isRightEdge = onRight
+                        LauncherPreferences.setEdgeBarOnRight(context, onRight)
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsSliderRow(
+                    label = "Vertical Screen Position (Y%)",
+                    valueText = "${(yFraction * 100).roundToInt()}%",
+                    value = yFraction,
+                    range = 0.10f..0.90f,
+                    onValueChange = { newVal ->
+                        yFraction = newVal
+                        LauncherPreferences.setEdgeBarYFraction(context, newVal)
+                    }
+                )
+            }
+
+            // 2. System Permissions
+            SettingsSectionCard(title = "Permissions & System Services") {
+                SettingsActionRow(
+                    iconRes = if (hasOverlayPermission) R.drawable.ic_ui_check else R.drawable.ic_ui_accessibility,
+                    iconTint = if (hasOverlayPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    title = "Display Over Other Apps",
+                    subtitle = if (hasOverlayPermission) "Granted — persistent edge overlay active." else "Required to draw the edge handle over other apps.",
+                    onClick = onRequestOverlayPermission
+                ) {
+                    OutlinedButton(onClick = onRequestOverlayPermission) {
+                        Text(if (hasOverlayPermission) "Settings" else "Allow")
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsActionRow(
+                    iconRes = if (hasAccessibilityPermission) R.drawable.ic_ui_check else R.drawable.ic_ui_accessibility,
+                    iconTint = if (hasAccessibilityPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    title = "Accessibility Service",
+                    subtitle = if (hasAccessibilityPermission) "Active — Split Screen docking & app transformation ready." else "Required for Split Screen and detecting active apps.",
+                    onClick = { showA11yDialog = true }
+                ) {
+                    OutlinedButton(onClick = { showA11yDialog = true }) {
+                        Text(if (hasAccessibilityPermission) "Active" else "Enable")
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingsActionRow(
+                        iconRes = R.drawable.ic_ui_bell,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        title = "Foreground Notification",
+                        subtitle = if (hasNotifPermission) "Allows active background overlay notification." else "Grant notification permission so Android keeps overlay running.",
+                        onClick = {
+                            if (!hasNotifPermission) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    ) {
+                        Switch(
+                            checked = hasNotifPermission,
+                            onCheckedChange = {
+                                if (!hasNotifPermission) {
+                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 3. Freeform Window Engine Diagnostics
+            SettingsSectionCard(title = "Freeform Window Engine Diagnostics") {
+                SettingsActionRow(
+                    iconRes = if (diagnostic.isDesktopModePossible) R.drawable.ic_ui_check else R.drawable.ic_ui_help,
+                    iconTint = if (diagnostic.isDesktopModePossible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    title = "System Freeform Mode",
+                    subtitle = if (diagnostic.isDesktopModePossible) {
+                        "Freeform multi-window mode is fully supported by your device."
+                    } else {
+                        "Turn on \"Enable freeform windows\" in Developer Options for full floating window support."
+                    },
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }
+                ) {
+                    OutlinedButton(onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }) {
+                        Text("Dev Options")
+                    }
+                }
+            }
+
+            // 4. Keep Service Alive & Battery Tips
+            SettingsSectionCard(title = "Background Stability") {
+                SettingsActionRow(
+                    iconRes = R.drawable.ic_ui_battery,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "Keep Overlay Alive",
+                    subtitle = "Battery saver tips for MIUI, HyperOS, ColorOS, and OxygenOS.",
+                    onClick = { showBatteryTips = true }
+                ) {
+                    TextButton(onClick = { showBatteryTips = true }) {
+                        Text("Tips")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showA11yDialog) {
+        AlertDialog(
+            onDismissRequest = { showA11yDialog = false },
+            title = { Text("Accessibility Service Setup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Multitask Launcher uses Accessibility API strictly locally to:")
+                    Text("• Trigger Split Screen docking via system accessibility actions.")
+                    Text("• Detect the current active app to transform it between fullscreen and floating window.")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasAccessibilityPermission) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Android 13+ Restricted Setting Guide:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "If greyed out: Open App Info → tap ⋮ menu at top right → Allow restricted settings → return and enable Accessibility.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(
+                        "100% offline, zero internet permissions required.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showA11yDialog = false
+                    onRequestAccessibilityPermission()
+                }) {
+                    Text("Open Accessibility")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    showA11yDialog = false
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                    )
+                }) {
+                    Text("App Info")
+                }
+            }
+        )
+    }
+
+    if (showBatteryTips) {
+        AlertDialog(
+            onDismissRequest = { showBatteryTips = false },
+            title = { Text("Keep Service Running") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("If Android stops the floating edge bar in background:")
+                    Text("• Open App Info → Battery → Set to Unrestricted.")
+                    Text("• On Xiaomi / HyperOS: Enable Autostart and set Battery Saver to 'No restrictions'.")
+                    Text("• On Oppo / Realme / Vivo: Enable Background Running and lock app in recents.")
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showBatteryTips = false
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                    )
+                }) {
+                    Text("Open App Info")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatteryTips = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@Composable
+fun SettingsSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    @DrawableRes iconRes: Int,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(24.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        trailing()
+    }
+}

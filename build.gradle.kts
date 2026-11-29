@@ -1,6 +1,15 @@
 import java.io.FileInputStream
 import java.util.Properties
 
+buildscript {
+    configurations.all {
+        resolutionStrategy {
+            force("com.google.errorprone:error_prone_annotations:2.30.0")
+            force("com.google.j2objc:j2objc-annotations:3.0.0")
+        }
+    }
+}
+
 plugins {
     id("com.android.application") version "8.5.2"
     id("org.jetbrains.kotlin.android") version "1.9.22"

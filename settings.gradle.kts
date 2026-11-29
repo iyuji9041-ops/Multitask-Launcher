@@ -1,6 +1,9 @@
 pluginManagement {
     repositories {
-        maven { url = uri("/root/maven/localMvnRepository") }
+        val localMaven = file("/root/maven/localMvnRepository")
+        if (localMaven.exists()) {
+            maven { url = uri(localMaven) }
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -15,7 +18,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven { url = uri("/root/maven/localMvnRepository") }
+        val localMaven = file("/root/maven/localMvnRepository")
+        if (localMaven.exists()) {
+            maven { url = uri(localMaven) }
+        }
         google()
         mavenCentral()
     }

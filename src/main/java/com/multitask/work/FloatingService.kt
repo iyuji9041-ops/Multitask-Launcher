@@ -383,8 +383,8 @@ class FloatingService : Service() {
                 } else {
                     cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
                 }
-                setColor(Color.parseColor("#E60F172A")) // Slate glass
-                setStroke(dpToPx(1), Color.parseColor("#4D00E5FF")) // subtle glowing cyan edge
+                setColor(Color.parseColor("#F20B0D11")) // PhoneCursor Amoled Surface
+                setStroke(dpToPx(1), Color.parseColor("#807BE8DF")) // Glowing Mint/Cyan edge
             }
             background = bg
             elevation = dpToPx(8).toFloat()
@@ -411,8 +411,8 @@ class FloatingService : Service() {
             } else {
                 cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
             }
-            setColor(Color.parseColor("#E60F172A"))
-            setStroke(dpToPx(1), Color.parseColor("#4D00E5FF"))
+            setColor(Color.parseColor("#F20B0D11"))
+            setStroke(dpToPx(1), Color.parseColor("#807BE8DF"))
         }
         edgeHandleView.background = bg
         dockHandleToEdge()
@@ -442,8 +442,8 @@ class FloatingService : Service() {
             )
             val panelBg = GradientDrawable().apply {
                 cornerRadius = dpToPx(18).toFloat()
-                setColor(Color.parseColor("#EA141A29")) // Frosted glass dark surface
-                setStroke(dpToPx(1), Color.parseColor("#33FFFFFF"))
+                setColor(Color.parseColor("#F7101319")) // PhoneCursor Amoled dark surface
+                setStroke(dpToPx(1), Color.parseColor("#337BE8DF"))
             }
             background = panelBg
             setPadding(dpToPx(14), dpToPx(14), dpToPx(14), dpToPx(12))
@@ -463,7 +463,7 @@ class FloatingService : Service() {
                 text = "Multitask Launcher"
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor("#7BE8DF"))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             headerRow.addView(titleText)
@@ -472,7 +472,7 @@ class FloatingService : Service() {
                 text = "✕"
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A5AEBC"))
                 setPadding(dpToPx(6), dpToPx(4), dpToPx(6), dpToPx(4))
                 setOnClickListener { collapsePanel() }
             }
@@ -486,7 +486,7 @@ class FloatingService : Service() {
             // 3. Search Box (Instant, doesn't auto-popup keyboard to prevent stutter)
             searchBox = EditText(this@FloatingService).apply {
                 hint = "Search apps..."
-                setHintTextColor(Color.parseColor("#64748B"))
+                setHintTextColor(Color.parseColor("#A5AEBC"))
                 setTextColor(Color.WHITE)
                 textSize = 13f
                 setSingleLine(true)
@@ -494,8 +494,8 @@ class FloatingService : Service() {
                 setPadding(dpToPx(12), dpToPx(8), dpToPx(12), dpToPx(8))
                 background = GradientDrawable().apply {
                     cornerRadius = dpToPx(10).toFloat()
-                    setColor(Color.parseColor("#0F172A"))
-                    setStroke(dpToPx(1), Color.parseColor("#334155"))
+                    setColor(Color.parseColor("#161A22"))
+                    setStroke(dpToPx(1), Color.parseColor("#3E4654"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -542,7 +542,7 @@ class FloatingService : Service() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     dpToPx(1)
                 ).apply { setMargins(0, dpToPx(8), 0, dpToPx(8)) }
-                setBackgroundColor(Color.parseColor("#2D3748"))
+                setBackgroundColor(Color.parseColor("#232833"))
             }
             addView(divider)
 
@@ -686,7 +686,7 @@ class FloatingService : Service() {
             setPadding(dpToPx(10), dpToPx(6), dpToPx(10), dpToPx(6))
             val btnBg = GradientDrawable().apply {
                 cornerRadius = dpToPx(8).toFloat()
-                setColor(Color.parseColor("#2A374D"))
+                setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), accentColor)
             }
             background = btnBg
@@ -810,7 +810,7 @@ class FloatingService : Service() {
             )
             val cardBg = GradientDrawable().apply {
                 cornerRadius = dpToPx(10).toFloat()
-                setColor(Color.parseColor("#2D3748"))
+                setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), getModeColor())
             }
             background = cardBg
@@ -826,7 +826,7 @@ class FloatingService : Service() {
 
             val subLabel = TextView(this@FloatingService).apply {
                 textSize = 10f
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#A5AEBC"))
                 text = "Tap to switch between Floating Window, Fullscreen & Split"
             }
             addView(subLabel)
@@ -837,9 +837,9 @@ class FloatingService : Service() {
 
     private fun getModeColor(): Int {
         return when (activeLaunchMode) {
-            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> Color.parseColor("#00E5FF") // Electric Cyan
-            WindowLaunchHelper.LaunchMode.FULLSCREEN -> Color.parseColor("#10B981") // Emerald Green
-            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> Color.parseColor("#F59E0B") // Amber
+            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> Color.parseColor("#7BE8DF") // Mint / Cyan
+            WindowLaunchHelper.LaunchMode.FULLSCREEN -> Color.parseColor("#AEC6FF") // Light Blue
+            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> Color.parseColor("#A7C6C4") // Secondary Slate Mint
         }
     }
 
@@ -860,7 +860,7 @@ class FloatingService : Service() {
             toggleModeLabel.text = getModeTitle()
             val cardBg = GradientDrawable().apply {
                 cornerRadius = dpToPx(10).toFloat()
-                setColor(Color.parseColor("#2D3748"))
+                setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), getModeColor())
             }
             toggleModeButton.background = cardBg
