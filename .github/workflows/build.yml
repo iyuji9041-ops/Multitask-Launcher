@@ -26,8 +26,34 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Build Release APK
+      - name: Decode Release Keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Missing RELEASE_KEYSTORE_BASE64 secret"
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+          test -s release.keystore
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK Release Signature
+        run: |
+          APK_PATH=$(ls build/outputs/apk/release/*.apk | head -n 1)
+          echo "Built APK: $APK_PATH"
+          ls -lh "$APK_PATH"
+          keytool -printcert -jarfile "$APK_PATH" | grep -E "Owner:|SHA256:"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f release.keystore
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
