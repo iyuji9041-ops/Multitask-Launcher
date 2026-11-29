@@ -1,18 +1,21 @@
 package com.multitask.work
 
-import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -23,40 +26,41 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.service.quicksettings.TileService
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.DisplayMetrics
 import android.util.TypedValue
-import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
- * Foreground Service managing the sleek, minimalist Edge Bar Handle and
- * expandable Multitask Launcher Panel.
+ * Foreground Service managing the Edge Bar Handle and expandable Multitask Launcher Panel.
  *
- * Upgrades:
- * 1. Replaced floating circular bubble with an ultra-compact edge handle bar docked flush
- *    to screen border (Samsung Edge / Smart Edge style).
- * 2. Instant open with zero keyboard stutter.
- * 3. Dedicated "Transform Current App" feature:
- *    - Fullscreen -> Floating Freeform Window
- *    - Floating Freeform -> Fullscreen
- * 4. Real-time dynamic sync with favorite apps list (no restart needed).
- * 5. Coroutine / Looper background offloading for launch actions.
+ * Incorporates Smart Edge's orientation-aware docking, separate portrait/landscape Y offsets,
+ * systemGestureExclusionRects, dynamic landscape panel sizing, background RecyclerView app list,
+ * and automatic package installation syncing.
  */
 class FloatingService : Service() {
 
@@ -64,28 +68,30 @@ class FloatingService : Service() {
         const val ACTION_START = "com.multitask.work.action.START_FLOATING"
         const val ACTION_STOP = "com.multitask.work.action.STOP_FLOATING"
         const val ACTION_TOGGLE_MODE = "com.multitask.work.action.TOGGLE_MODE"
+        const val ACTION_SET_MODE = "com.multitask.work.action.SET_MODE"
+        const val EXTRA_MODE = "launch_mode"
 
         const val CHANNEL_ID = "multitask_floating_overlay_channel"
         const val NOTIFICATION_ID = 9021
 
+        @Volatile
         var isRunning = false
             private set
 
+        @Volatile
         var activeLaunchMode = WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM
             private set
     }
 
     private lateinit var windowManager: WindowManager
     private lateinit var rootContainer: FrameLayout
-
-    // Sleek vertical edge bar handle that replaces the circle
     private lateinit var edgeHandleView: FrameLayout
     private lateinit var handleAccentPill: View
 
-    // Expandable Panel
     private lateinit var expandedPanel: LinearLayout
     private lateinit var currentAppSection: LinearLayout
-    private lateinit var appsListContainer: LinearLayout
+    private lateinit var appsRecyclerView: RecyclerView
+    private lateinit var panelAppsAdapter: FloatingPanelAppsAdapter
     private lateinit var toggleModeButton: LinearLayout
     private lateinit var toggleModeLabel: TextView
     private lateinit var searchBox: EditText
@@ -93,28 +99,61 @@ class FloatingService : Service() {
     private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var displayManager: DisplayManager
 
+    private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var touchSlop = 0
     private var screenWidth = 0
     private var screenHeight = 0
     private var isExpanded = false
     private var isOnRight = true
-    private var lastRenderedFavorites: List<String>? = null
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
+    private var allPanelItems: List<PanelRowItem> = emptyList()
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
-            Handler(Looper.getMainLooper()).post {
-                onScreenDimensionsOrRotationChanged()
+            mainHandler.post {
+                onScreenDimensionsOrRotationChanged(orientationActuallyChanged = false)
             }
         }
     }
 
     private val prefsChangeListener: () -> Unit = {
-        lastRenderedFavorites = null
-        Handler(Looper.getMainLooper()).post {
-            if (::appsListContainer.isInitialized) {
-                refreshAppsList()
+        mainHandler.post {
+            refreshAppsListAsync()
+        }
+    }
+
+    private val edgeConfigListener: () -> Unit = {
+        mainHandler.post {
+            val newRight = LauncherPreferences.isEdgeBarOnRight(this)
+            if (newRight != isOnRight) {
+                isOnRight = newRight
+                if (::edgeHandleView.isInitialized && !isExpanded) {
+                    updateHandleAppearanceAndDock()
+                }
+            } else if (!isExpanded && ::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
+                dockHandleToEdge()
+            }
+        }
+    }
+
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            if (action == Intent.ACTION_PACKAGE_REMOVED && isReplacing) return
+
+            serviceScope.launch {
+                AppCache.onPackageChanged(
+                    this@FloatingService,
+                    pkg,
+                    removed = (action == Intent.ACTION_PACKAGE_REMOVED)
+                )
+                refreshAppsListAsync()
             }
         }
     }
@@ -124,21 +163,51 @@ class FloatingService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeLaunchMode = LauncherPreferences.getDefaultLaunchMode(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        displayManager.registerDisplayListener(displayListener, mainHandler)
 
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        lastOrientation = resources.configuration.orientation
         updateScreenDimensions()
         isOnRight = LauncherPreferences.isEdgeBarOnRight(this)
 
         LauncherPreferences.addOnChangeListener(prefsChangeListener)
+        LauncherPreferences.addOnEdgeConfigChangeListener(edgeConfigListener)
+
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(packageReceiver, pkgFilter)
+        }
 
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
 
         setupOverlayViews()
         notifyTileUpdate()
+
+        // Pre-warm AppCache & auto-populate all installed apps off the main thread
+        serviceScope.launch {
+            AppCache.ensureLoadedAndAutoInitialized(this@FloatingService)
+            refreshAppsListAsync()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -150,6 +219,15 @@ class FloatingService : Service() {
             ACTION_TOGGLE_MODE -> {
                 toggleLaunchMode()
             }
+            ACTION_SET_MODE -> {
+                val modeName = intent.getStringExtra(EXTRA_MODE)
+                val parsed = WindowLaunchHelper.LaunchMode.entries.firstOrNull { it.name == modeName }
+                if (parsed != null && parsed != activeLaunchMode) {
+                    activeLaunchMode = parsed
+                    LauncherPreferences.setDefaultLaunchMode(this, parsed)
+                    updateModeUI()
+                }
+            }
         }
         return START_STICKY
     }
@@ -157,12 +235,19 @@ class FloatingService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        serviceScope.cancel()
         if (::displayManager.isInitialized) {
             displayManager.unregisterDisplayListener(displayListener)
         }
         LauncherPreferences.removeOnChangeListener(prefsChangeListener)
+        LauncherPreferences.removeOnEdgeConfigChangeListener(edgeConfigListener)
+        try {
+            unregisterReceiver(packageReceiver)
+        } catch (_: Exception) {}
         if (::rootContainer.isInitialized && rootContainer.isAttachedToWindow) {
-            windowManager.removeView(rootContainer)
+            try {
+                windowManager.removeViewImmediate(rootContainer)
+            } catch (_: Exception) {}
         }
         notifyTileUpdate()
     }
@@ -170,9 +255,9 @@ class FloatingService : Service() {
     private fun notifyTileUpdate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
-                android.service.quicksettings.TileService.requestListeningState(
+                TileService.requestListeningState(
                     this,
-                    android.content.ComponentName(this, MultitaskTileService::class.java)
+                    ComponentName(this, MultitaskTileService::class.java)
                 )
             } catch (_: Exception) {}
         }
@@ -180,32 +265,34 @@ class FloatingService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        onScreenDimensionsOrRotationChanged()
+        val orientationChanged = lastOrientation != Configuration.ORIENTATION_UNDEFINED &&
+            newConfig.orientation != lastOrientation
+        lastOrientation = newConfig.orientation
+        onScreenDimensionsOrRotationChanged(orientationActuallyChanged = orientationChanged)
+    }
+
+    private fun isLandscapeNow(): Boolean {
+        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            screenWidth > screenHeight
     }
 
     /**
-     * Triggered instantly whenever a game or app rotates the display or screen configuration changes.
+     * Handles portrait <-> horizontal rotation cleanly like Smart Edge:
+     * - Closes expanded panel on real orientation changes so layout/bounds never clip
+     * - Restores the orientation-specific Y offset and re-docks flush to the screen edge
      */
-    private fun onScreenDimensionsOrRotationChanged() {
+    private fun onScreenDimensionsOrRotationChanged(orientationActuallyChanged: Boolean) {
         if (!::windowManager.isInitialized || !::rootContainer.isInitialized) return
         if (!rootContainer.isAttachedToWindow) return
 
         updateScreenDimensions()
 
-        val handleH = dpToPx(72)
-        val minY = dpToPx(4)
-        val maxY = (screenHeight - handleH - dpToPx(4)).coerceAtLeast(minY)
-        val fraction = LauncherPreferences.getEdgeBarYFraction(this)
-        layoutParams.y = (screenHeight * fraction).toInt().coerceIn(minY, maxY)
+        if (orientationActuallyChanged && isExpanded) {
+            collapsePanelImmediate()
+        }
 
         if (isExpanded) {
-            val panelWidth = dpToPx(270)
-            layoutParams.x = if (isOnRight) {
-                (screenWidth - panelWidth - dpToPx(8)).coerceAtLeast(dpToPx(8))
-            } else {
-                dpToPx(8)
-            }
-            windowManager.updateViewLayout(rootContainer, layoutParams)
+            applyExpandedPanelLayout()
         } else {
             dockHandleToEdge()
         }
@@ -248,35 +335,25 @@ class FloatingService : Service() {
     private fun buildNotification(): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java)
         val openAppPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openAppIntent,
+            this, 0, openAppIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val stopIntent = Intent(this, FloatingService::class.java).apply {
-            action = ACTION_STOP
-        }
+        val stopIntent = Intent(this, FloatingService::class.java).apply { action = ACTION_STOP }
         val stopPendingIntent = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
+            this, 1, stopIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val toggleIntent = Intent(this, FloatingService::class.java).apply {
-            action = ACTION_TOGGLE_MODE
-        }
+        val toggleIntent = Intent(this, FloatingService::class.java).apply { action = ACTION_TOGGLE_MODE }
         val togglePendingIntent = PendingIntent.getService(
-            this,
-            2,
-            toggleIntent,
+            this, 2, toggleIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Multitask Edge Launcher Active")
-            .setContentText("Tap the side edge bar or toggle modes")
+            .setContentTitle("Multitask Edge Launcher • ${activeLaunchMode.label}")
+            .setContentText("Tap the edge handle to launch apps")
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(openAppPendingIntent)
             .setOngoing(true)
@@ -299,6 +376,23 @@ class FloatingService : Service() {
         ).toInt()
     }
 
+    private fun computeCollapsedYOffsetPx(): Int {
+        val handleH = dpToPx(72)
+        val safeMargin = dpToPx(10)
+        val maxOffset = ((screenHeight / 2) - (handleH / 2) - safeMargin).coerceAtLeast(0)
+        val fraction = LauncherPreferences.getEdgeBarYFraction(this, isLandscapeNow())
+        val requested = ((fraction - 0.5f) * screenHeight).toInt()
+        return requested.coerceIn(-maxOffset, maxOffset)
+    }
+
+    private fun getCollapsedGravity(): Int {
+        return if (isOnRight) {
+            Gravity.END or Gravity.CENTER_VERTICAL
+        } else {
+            Gravity.START or Gravity.CENTER_VERTICAL
+        }
+    }
+
     private fun setupOverlayViews() {
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -307,30 +401,24 @@ class FloatingService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        val handleWidth = dpToPx(12)
-        val handleH = dpToPx(72)
-        val minY = dpToPx(4)
-        val maxY = (screenHeight - handleH - dpToPx(4)).coerceAtLeast(minY)
-        val initialY = (screenHeight * LauncherPreferences.getEdgeBarYFraction(this)).toInt()
-            .coerceIn(minY, maxY)
-
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = getCollapsedGravity()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            x = if (isOnRight) screenWidth - handleWidth else 0
-            y = initialY
+            x = 0
+            y = computeCollapsedYOffsetPx()
         }
 
         rootContainer = FrameLayout(this).apply {
@@ -338,19 +426,15 @@ class FloatingService : Service() {
             clipToPadding = false
         }
 
-        // 1. Sleek Edge Bar Handle (replaces old floating circle)
         edgeHandleView = createEdgeHandleView()
         rootContainer.addView(edgeHandleView)
 
-        // 2. Expandable App Panel UI (initially hidden)
         expandedPanel = createExpandedPanelView()
         expandedPanel.visibility = View.GONE
         rootContainer.addView(expandedPanel)
 
-        // Attach touch listener for the edge handle (tap to open, drag along edge to move)
         attachHandleTouchListener(edgeHandleView)
 
-        // Tap outside to collapse when expanded
         rootContainer.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE && isExpanded) {
                 collapsePanel()
@@ -361,35 +445,29 @@ class FloatingService : Service() {
         }
 
         windowManager.addView(rootContainer, layoutParams)
+        applySystemGestureExclusion()
     }
 
-    /**
-     * Creates the sleek, modern Edge Bar Handle (Samsung Edge Panel / Smart Edge style).
-     * It sits flush against the left or right screen border as an elegant, rounded tab.
-     */
+    private fun applySystemGestureExclusion() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ::edgeHandleView.isInitialized) {
+            edgeHandleView.post {
+                if (edgeHandleView.width > 0 && edgeHandleView.height > 0) {
+                    edgeHandleView.systemGestureExclusionRects =
+                        listOf(Rect(0, 0, edgeHandleView.width, edgeHandleView.height))
+                }
+            }
+        }
+    }
+
     private fun createEdgeHandleView(): FrameLayout {
-        val handleW = dpToPx(12)
+        val handleW = dpToPx(14)
         val handleH = dpToPx(72)
 
         return FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(handleW, handleH)
-
-            // Frosted rounded bar background
-            val bg = GradientDrawable().apply {
-                val r = dpToPx(6).toFloat()
-                // Round only the inner corners facing the screen
-                if (isOnRight) {
-                    cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-                } else {
-                    cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-                }
-                setColor(Color.parseColor("#F20B0D11")) // PhoneCursor Amoled Surface
-                setStroke(dpToPx(1), Color.parseColor("#807BE8DF")) // Glowing Mint/Cyan edge
-            }
-            background = bg
+            background = buildHandleDrawable()
             elevation = dpToPx(8).toFloat()
 
-            // Center glowing accent line indicator inside the handle
             handleAccentPill = View(this@FloatingService).apply {
                 val pillW = dpToPx(3)
                 val pillH = dpToPx(30)
@@ -403,9 +481,9 @@ class FloatingService : Service() {
         }
     }
 
-    private fun updateHandleOrientation() {
-        val r = dpToPx(6).toFloat()
-        val bg = GradientDrawable().apply {
+    private fun buildHandleDrawable(): GradientDrawable {
+        val r = dpToPx(7).toFloat()
+        return GradientDrawable().apply {
             if (isOnRight) {
                 cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
             } else {
@@ -414,22 +492,24 @@ class FloatingService : Service() {
             setColor(Color.parseColor("#F20B0D11"))
             setStroke(dpToPx(1), Color.parseColor("#807BE8DF"))
         }
-        edgeHandleView.background = bg
+    }
+
+    private fun updateHandleAppearanceAndDock() {
+        edgeHandleView.background = buildHandleDrawable()
         dockHandleToEdge()
     }
 
     private fun dockHandleToEdge() {
-        val handleW = dpToPx(12)
-        val handleH = dpToPx(72)
-        val minY = dpToPx(4)
-        val maxY = (screenHeight - handleH - dpToPx(4)).coerceAtLeast(minY)
-
         updateScreenDimensions()
-        layoutParams.x = if (isOnRight) screenWidth - handleW else 0
-        layoutParams.y = layoutParams.y.coerceIn(minY, maxY)
+        layoutParams.gravity = getCollapsedGravity()
+        layoutParams.x = 0
+        layoutParams.y = computeCollapsedYOffsetPx()
         if (rootContainer.isAttachedToWindow) {
-            windowManager.updateViewLayout(rootContainer, layoutParams)
+            try {
+                windowManager.updateViewLayout(rootContainer, layoutParams)
+            } catch (_: Exception) {}
         }
+        applySystemGestureExclusion()
     }
 
     private fun createExpandedPanelView(): LinearLayout {
@@ -440,16 +520,15 @@ class FloatingService : Service() {
                 panelWidth,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            val panelBg = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 cornerRadius = dpToPx(18).toFloat()
-                setColor(Color.parseColor("#F7101319")) // PhoneCursor Amoled dark surface
+                setColor(Color.parseColor("#F7101319"))
                 setStroke(dpToPx(1), Color.parseColor("#337BE8DF"))
             }
-            background = panelBg
-            setPadding(dpToPx(14), dpToPx(14), dpToPx(14), dpToPx(12))
+            setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12))
             elevation = dpToPx(14).toFloat()
 
-            // 1. Top Header: Title & Close
+            // Header
             val headerRow = LinearLayout(this@FloatingService).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -473,24 +552,24 @@ class FloatingService : Service() {
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#A5AEBC"))
-                setPadding(dpToPx(6), dpToPx(4), dpToPx(6), dpToPx(4))
+                setPadding(dpToPx(8), dpToPx(4), dpToPx(6), dpToPx(4))
                 setOnClickListener { collapsePanel() }
             }
             headerRow.addView(closeButton)
             addView(headerRow)
 
-            // 2. FEATURE: Transform Current Active App Card (Fullscreen <-> Floating)
+            // Current Active App Card
             currentAppSection = createCurrentAppTransformCard()
             addView(currentAppSection)
 
-            // 3. Search Box (Instant, doesn't auto-popup keyboard to prevent stutter)
+            // Search Box
             searchBox = EditText(this@FloatingService).apply {
                 hint = "Search apps..."
                 setHintTextColor(Color.parseColor("#A5AEBC"))
                 setTextColor(Color.WHITE)
                 textSize = 13f
                 setSingleLine(true)
-                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 setPadding(dpToPx(12), dpToPx(8), dpToPx(12), dpToPx(8))
                 background = GradientDrawable().apply {
                     cornerRadius = dpToPx(10).toFloat()
@@ -500,43 +579,40 @@ class FloatingService : Service() {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dpToPx(10); bottomMargin = dpToPx(6) }
+                ).apply { topMargin = dpToPx(8); bottomMargin = dpToPx(6) }
             }
             addView(searchBox)
 
-            // 4. Scrollable App List Container
-            val listScroller = ScrollView(this@FloatingService).apply {
+            // Fast RecyclerView App List (binds only visible items -> 0ms lag with 100+ apps)
+            panelAppsAdapter = FloatingPanelAppsAdapter(
+                onAppClick = { pkg -> launchTargetApp(pkg) },
+                onAddAppClick = {
+                    collapsePanel()
+                    startActivity(Intent(this@FloatingService, AppPickerActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            )
+            appsRecyclerView = RecyclerView(this@FloatingService).apply {
+                layoutManager = LinearLayoutManager(this@FloatingService)
+                adapter = panelAppsAdapter
                 isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    dpToPx(260)
+                    dpToPx(240)
                 )
             }
-            appsListContainer = LinearLayout(this@FloatingService).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            listScroller.addView(appsListContainer)
-            addView(listScroller)
+            addView(appsRecyclerView)
 
-            // Populate apps list
-            refreshAppsList()
-
-            // Search filter listener
-            searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            searchBox.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val query = s?.toString()?.lowercase()?.trim() ?: ""
-                    val childCount = appsListContainer.childCount
-                    for (i in 0 until childCount) {
-                        val row = appsListContainer.getChildAt(i)
-                        val tag = row.tag as? String ?: ""
-                        row.visibility = if (query.isEmpty() || tag.contains(query)) View.VISIBLE else View.GONE
-                    }
+                    applySearchFilter(s?.toString().orEmpty())
                 }
-                override fun afterTextChanged(s: android.text.Editable?) {}
+                override fun afterTextChanged(s: Editable?) {}
             })
 
-            // 5. Divider
             val divider = View(this@FloatingService).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -546,33 +622,56 @@ class FloatingService : Service() {
             }
             addView(divider)
 
-            // 6. Mode Switch Card
             toggleModeButton = createToggleModeCard()
             addView(toggleModeButton)
         }
     }
 
-    /**
-     * Card displaying the currently open app on screen with 2 instant action buttons:
-     * - "🗗 Float": Transforms fullscreen app into a Floating Window
-     * - "⛶ Fullscreen": Maximizes/restores floating app into Fullscreen
-     */
+    private fun applyExpandedPanelLayout() {
+        updateScreenDimensions()
+        val landscape = isLandscapeNow()
+        val panelLp = expandedPanel.layoutParams as FrameLayout.LayoutParams
+        val panelWidth = if (landscape) {
+            dpToPx(310).coerceAtMost((screenWidth * 0.56f).toInt())
+        } else {
+            dpToPx(272).coerceAtMost((screenWidth * 0.82f).toInt())
+        }
+        panelLp.width = panelWidth
+        expandedPanel.layoutParams = panelLp
+
+        val listLp = appsRecyclerView.layoutParams as LinearLayout.LayoutParams
+        listLp.height = if (landscape) {
+            (screenHeight * 0.40f).toInt().coerceIn(dpToPx(92), dpToPx(200))
+        } else {
+            (screenHeight * 0.36f).toInt().coerceIn(dpToPx(180), dpToPx(280))
+        }
+        appsRecyclerView.layoutParams = listLp
+
+        layoutParams.gravity = getCollapsedGravity()
+        layoutParams.x = dpToPx(8)
+        layoutParams.y = 0
+        if (rootContainer.isAttachedToWindow) {
+            try {
+                windowManager.updateViewLayout(rootContainer, layoutParams)
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun createCurrentAppTransformCard(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dpToPx(10) }
+            ).apply { topMargin = dpToPx(8) }
 
-            val cardBg = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 cornerRadius = dpToPx(12).toFloat()
                 colors = intArrayOf(Color.parseColor("#222E42"), Color.parseColor("#182030"))
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 setStroke(dpToPx(1), Color.parseColor("#445577"))
             }
-            background = cardBg
-            setPadding(dpToPx(10), dpToPx(9), dpToPx(10), dpToPx(9))
+            setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8))
 
             updateCurrentAppCardContent(this)
         }
@@ -594,7 +693,7 @@ class FloatingService : Service() {
                 )
             }
             val promptText = TextView(this).apply {
-                text = "Enable Accessibility to transform currently open apps"
+                text = "Enable Accessibility for Split Screen & active app controls"
                 textSize = 11f
                 setTextColor(Color.parseColor("#94A3B8"))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -631,17 +730,16 @@ class FloatingService : Service() {
 
         val (pkg, label) = activeApp
 
-        // App title header
         val header = TextView(this).apply {
             text = "Active App: $label"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
+            maxLines = 1
             setPadding(0, 0, 0, dpToPx(6))
         }
         container.addView(header)
 
-        // Actions row: [ Float Window ] [ Fullscreen ]
         val actionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -650,9 +748,9 @@ class FloatingService : Service() {
             )
         }
 
-        val floatBtn = createActionPillButton("🗗 Float Window", Color.parseColor("#00E5FF")) {
+        val floatBtn = createActionPillButton("Float Window", Color.parseColor("#00E5FF")) {
             collapsePanel()
-            Handler(Looper.getMainLooper()).post {
+            mainHandler.post {
                 val res = WindowLaunchHelper.transformAppWindow(this@FloatingService, pkg, toFloating = true)
                 Toast.makeText(this@FloatingService, res.message, Toast.LENGTH_SHORT).show()
             }
@@ -664,9 +762,9 @@ class FloatingService : Service() {
         }
         actionsRow.addView(spacer)
 
-        val fullscreenBtn = createActionPillButton("⛶ Fullscreen", Color.parseColor("#10B981")) {
+        val fullscreenBtn = createActionPillButton("Fullscreen", Color.parseColor("#10B981")) {
             collapsePanel()
-            Handler(Looper.getMainLooper()).post {
+            mainHandler.post {
                 val res = WindowLaunchHelper.transformAppWindow(this@FloatingService, pkg, toFloating = false)
                 Toast.makeText(this@FloatingService, res.message, Toast.LENGTH_SHORT).show()
             }
@@ -684,121 +782,51 @@ class FloatingService : Service() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dpToPx(10), dpToPx(6), dpToPx(10), dpToPx(6))
-            val btnBg = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 cornerRadius = dpToPx(8).toFloat()
                 setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), accentColor)
             }
-            background = btnBg
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { onClick() }
         }
     }
 
-    /**
-     * Refreshes the scrollable favorite apps list dynamically and instantly without lag.
-     */
-    private fun refreshAppsList() {
-        if (!::appsListContainer.isInitialized) return
-
-        val favorites = LauncherPreferences.getFavoriteApps(this)
-        if (lastRenderedFavorites == favorites && appsListContainer.childCount > 0) {
-            // Unfiltered cached view already rendered -- zero overhead!
-            return
-        }
-
-        appsListContainer.removeAllViews()
-        lastRenderedFavorites = favorites.toList()
-
-        // Pinned favorite apps (cached icons/labels for 0ms inflation)
-        val pm = packageManager
-        for (pkg in favorites) {
-            val icon = AppInfoCache.getIcon(pm, pkg) ?: continue
-            val label = AppInfoCache.getLabel(this, pkg)
-            val row = createAppListRow(
-                label = label,
-                icon = icon,
-                tintWhite = false,
-                packageName = pkg
+    private fun refreshAppsListAsync() {
+        if (!::panelAppsAdapter.isInitialized) return
+        serviceScope.launch {
+            AppCache.ensureLoadedAndAutoInitialized(this@FloatingService)
+            val favorites = LauncherPreferences.getFavoriteApps(this@FloatingService)
+            val rows = mutableListOf<PanelRowItem>()
+            for (pkg in favorites) {
+                val entry = AppCache.getEntry(pkg)
+                val icon = entry?.iconDrawable ?: continue
+                rows.add(PanelRowItem.App(packageName = pkg, label = entry.label, icon = icon))
+            }
+            rows.add(
+                PanelRowItem.AddButton(
+                    icon = ContextCompat.getDrawable(this@FloatingService, android.R.drawable.ic_input_add)!!
+                )
             )
-            row.tag = label.lowercase()
-            appsListContainer.addView(row)
+            allPanelItems = rows
+            applySearchFilter(if (::searchBox.isInitialized) searchBox.text?.toString().orEmpty() else "")
         }
-
-        // "+ Add App" row
-        val addAppRow = createAppListRow(
-            label = "Add App",
-            icon = ContextCompat.getDrawable(this, android.R.drawable.ic_input_add)!!,
-            tintWhite = true,
-            packageName = null
-        )
-        addAppRow.tag = "add app"
-        appsListContainer.addView(addAppRow)
     }
 
-    private fun createAppListRow(
-        label: String,
-        icon: Drawable,
-        tintWhite: Boolean,
-        packageName: String?
-    ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
-
-            val rowBackground = GradientDrawable().apply {
-                cornerRadius = dpToPx(10).toFloat()
-                setColor(Color.TRANSPARENT)
-            }
-            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#3F3F46")), rowBackground, null)
-
-            val iconFrame = FrameLayout(this@FloatingService).apply {
-                val boxSize = dpToPx(34)
-                layoutParams = LinearLayout.LayoutParams(boxSize, boxSize)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#27272A"))
-                }
-                val iv = ImageView(this@FloatingService).apply {
-                    setImageDrawable(icon)
-                    val p = if (tintWhite) dpToPx(7) else dpToPx(1)
-                    if (tintWhite) setColorFilter(Color.WHITE)
-                    setPadding(p, p, p, p)
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-                addView(iv)
-            }
-            addView(iconFrame)
-
-            val tv = TextView(this@FloatingService).apply {
-                text = label
-                textSize = 13f
-                maxLines = 1
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(dpToPx(12), 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            addView(tv)
-
-            setOnClickListener {
-                if (packageName == null) {
-                    collapsePanel()
-                    startActivity(Intent(this@FloatingService, AppPickerActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
-                } else {
-                    launchTargetApp(packageName)
+    private fun applySearchFilter(rawQuery: String) {
+        if (!::panelAppsAdapter.isInitialized) return
+        val query = rawQuery.trim().lowercase()
+        val filtered = if (query.isEmpty()) {
+            allPanelItems
+        } else {
+            allPanelItems.filter { item ->
+                when (item) {
+                    is PanelRowItem.App -> item.label.lowercase().contains(query) || item.packageName.lowercase().contains(query)
+                    is PanelRowItem.AddButton -> true
                 }
             }
         }
+        panelAppsAdapter.submit(filtered)
     }
 
     private fun createToggleModeCard(): LinearLayout {
@@ -808,12 +836,11 @@ class FloatingService : Service() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            val cardBg = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 cornerRadius = dpToPx(10).toFloat()
                 setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), getModeColor())
             }
-            background = cardBg
             setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8))
 
             toggleModeLabel = TextView(this@FloatingService).apply {
@@ -827,7 +854,7 @@ class FloatingService : Service() {
             val subLabel = TextView(this@FloatingService).apply {
                 textSize = 10f
                 setTextColor(Color.parseColor("#A5AEBC"))
-                text = "Tap to switch between Floating Window, Fullscreen & Split"
+                text = "Tap to switch: Floating Window / Fullscreen / Split Screen"
             }
             addView(subLabel)
 
@@ -837,35 +864,29 @@ class FloatingService : Service() {
 
     private fun getModeColor(): Int {
         return when (activeLaunchMode) {
-            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> Color.parseColor("#7BE8DF") // Mint / Cyan
-            WindowLaunchHelper.LaunchMode.FULLSCREEN -> Color.parseColor("#AEC6FF") // Light Blue
-            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> Color.parseColor("#A7C6C4") // Secondary Slate Mint
+            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> Color.parseColor("#7BE8DF")
+            WindowLaunchHelper.LaunchMode.FULLSCREEN -> Color.parseColor("#AEC6FF")
+            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> Color.parseColor("#A7C6C4")
         }
     }
 
-    private fun getModeTitle(): String {
-        return "Mode: ${activeLaunchMode.label}"
-    }
+    private fun getModeTitle(): String = "Mode: ${activeLaunchMode.label}"
 
     private fun updateModeUI() {
         if (::handleAccentPill.isInitialized) {
-            val bg = GradientDrawable().apply {
+            handleAccentPill.background = GradientDrawable().apply {
                 cornerRadius = dpToPx(2).toFloat()
                 setColor(getModeColor())
             }
-            handleAccentPill.background = bg
         }
-
         if (::toggleModeButton.isInitialized && ::toggleModeLabel.isInitialized) {
             toggleModeLabel.text = getModeTitle()
-            val cardBg = GradientDrawable().apply {
+            toggleModeButton.background = GradientDrawable().apply {
                 cornerRadius = dpToPx(10).toFloat()
                 setColor(Color.parseColor("#161A22"))
                 setStroke(dpToPx(1), getModeColor())
             }
-            toggleModeButton.background = cardBg
         }
-
         updateNotification()
     }
 
@@ -875,54 +896,61 @@ class FloatingService : Service() {
             WindowLaunchHelper.LaunchMode.FULLSCREEN -> WindowLaunchHelper.LaunchMode.SPLIT_SCREEN
             WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM
         }
+        LauncherPreferences.setDefaultLaunchMode(this, activeLaunchMode)
         updateModeUI()
-        Toast.makeText(this, "Switched launch mode: ${activeLaunchMode.label}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Mode: ${activeLaunchMode.label}", Toast.LENGTH_SHORT).show()
     }
 
     private fun launchTargetApp(packageName: String) {
-        collapsePanel()
-        Handler(Looper.getMainLooper()).post {
-            val result = if (packageName == WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) {
-                WindowLaunchHelper.launchDefaultBrowser(context = this, mode = activeLaunchMode)
-            } else {
-                WindowLaunchHelper.launchApp(context = this, targetPackage = packageName, mode = activeLaunchMode)
-            }
+        collapsePanelImmediate()
+        mainHandler.post {
+            val result = WindowLaunchHelper.launchApp(
+                context = this,
+                targetPackage = packageName,
+                mode = activeLaunchMode
+            )
             Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
         }
     }
 
-    /**
-     * Fast, smooth expansion of the launcher panel without soft-keyboard delay.
-     */
     private fun expandPanel() {
         isExpanded = true
         edgeHandleView.visibility = View.GONE
         expandedPanel.visibility = View.VISIBLE
 
-        // Refresh current active app in real-time
         if (::currentAppSection.isInitialized) {
             updateCurrentAppCardContent(currentAppSection)
         }
-
-        // Refresh apps list in case favorites changed
-        refreshAppsList()
-
-        val panelWidth = dpToPx(270)
-        layoutParams.x = if (isOnRight) {
-            (screenWidth - panelWidth - dpToPx(8)).coerceAtLeast(dpToPx(8))
-        } else {
-            dpToPx(8)
+        if (allPanelItems.isEmpty()) {
+            refreshAppsListAsync()
         }
 
-        // Make window focusable so search box works when user explicitly taps it
         setPanelFocusable(true)
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             layoutParams.flags = layoutParams.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
             layoutParams.blurBehindRadius = dpToPx(16)
         }
+        applyExpandedPanelLayout()
+    }
 
-        windowManager.updateViewLayout(rootContainer, layoutParams)
+    private fun collapsePanelImmediate() {
+        isExpanded = false
+        expandedPanel.visibility = View.GONE
+        edgeHandleView.visibility = View.VISIBLE
+
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(searchBox.windowToken, 0)
+        searchBox.clearFocus()
+        if (searchBox.text.isNotEmpty()) {
+            searchBox.setText("")
+        }
+
+        setPanelFocusable(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            layoutParams.flags = layoutParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            layoutParams.blurBehindRadius = 0
+        }
+        dockHandleToEdge()
     }
 
     private fun collapsePanel() {
@@ -933,14 +961,18 @@ class FloatingService : Service() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(searchBox.windowToken, 0)
         searchBox.clearFocus()
+        if (searchBox.text.isNotEmpty()) {
+            searchBox.setText("")
+        }
 
-        Handler(Looper.getMainLooper()).postDelayed({
+        mainHandler.postDelayed({
             setPanelFocusable(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 layoutParams.flags = layoutParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                layoutParams.blurBehindRadius = 0
             }
             dockHandleToEdge()
-        }, 100)
+        }, 80)
     }
 
     private fun setPanelFocusable(focusable: Boolean) {
@@ -951,12 +983,6 @@ class FloatingService : Service() {
         }
     }
 
-    /**
-     * Touch listener for the edge bar handle:
-     * - Tap opens the panel immediately
-     * - Vertical drag moves the handle along the edge / into corners
-     * - Horizontal drag across screen flips to other edge (left <-> right)
-     */
     private fun attachHandleTouchListener(view: View) {
         var initialY = 0
         var initialTouchX = 0f
@@ -983,35 +1009,31 @@ class FloatingService : Service() {
                     }
 
                     if (isDragging) {
-                        val minY = dpToPx(4)
-                        val maxY = (screenHeight - handleH - dpToPx(4)).coerceAtLeast(minY)
-                        layoutParams.y = (initialY + deltaY).coerceIn(minY, maxY)
+                        val safeMargin = dpToPx(10)
+                        val maxOffset = ((screenHeight / 2) - (handleH / 2) - safeMargin).coerceAtLeast(0)
+                        layoutParams.y = (initialY + deltaY).coerceIn(-maxOffset, maxOffset)
 
-                        // Edge flip detection
-                        val nowOnRight = event.rawX > screenWidth / 2
+                        val nowOnRight = event.rawX > screenWidth / 2f
                         if (nowOnRight != isOnRight) {
                             isOnRight = nowOnRight
-                            updateHandleOrientation()
-                        } else {
+                            layoutParams.gravity = getCollapsedGravity()
+                            edgeHandleView.background = buildHandleDrawable()
+                        }
+                        if (rootContainer.isAttachedToWindow) {
                             windowManager.updateViewLayout(rootContainer, layoutParams)
                         }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!isDragging) {
-                        // Instant TAP -> open panel!
-                        if (!isExpanded) {
-                            expandPanel()
-                        } else {
-                            collapsePanel()
-                        }
-                    } else {
-                        // Finished dragging -> snap to edge/corner and save preference
-                        dockHandleToEdge()
-                        val fraction = layoutParams.y.toFloat() / screenHeight.coerceAtLeast(1)
-                        LauncherPreferences.setEdgeBarYFraction(this@FloatingService, fraction)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!isDragging && event.action == MotionEvent.ACTION_UP) {
+                        if (!isExpanded) expandPanel() else collapsePanel()
+                    } else if (isDragging) {
+                        val safeH = screenHeight.coerceAtLeast(1)
+                        val fraction = (layoutParams.y.toFloat() / safeH + 0.5f).coerceIn(0.05f, 0.95f)
+                        LauncherPreferences.setEdgeBarYFraction(this@FloatingService, fraction, isLandscapeNow())
                         LauncherPreferences.setEdgeBarOnRight(this@FloatingService, isOnRight)
+                        dockHandleToEdge()
                     }
                     true
                 }
@@ -1019,29 +1041,96 @@ class FloatingService : Service() {
             }
         }
     }
-}
 
-/**
- * In-memory thread-safe cache for app icons and labels to guarantee 0ms overhead
- * and eliminate dropped frames during edge panel rendering.
- */
-private object AppInfoCache {
-    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
-    private val labelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    fun getIcon(pm: PackageManager, packageName: String): Drawable? {
-        return iconCache.getOrPut(packageName) {
-            try {
-                pm.getApplicationIcon(packageName)
-            } catch (e: Exception) {
-                return null
-            }
-        }
+    private sealed class PanelRowItem {
+        data class App(val packageName: String, val label: String, val icon: Drawable) : PanelRowItem()
+        data class AddButton(val icon: Drawable) : PanelRowItem()
     }
 
-    fun getLabel(context: Context, packageName: String): String {
-        return labelCache.getOrPut(packageName) {
-            WindowLaunchHelper.getAppLabel(context, packageName)
+    private inner class FloatingPanelAppsAdapter(
+        private val onAppClick: (String) -> Unit,
+        private val onAddAppClick: () -> Unit
+    ) : RecyclerView.Adapter<FloatingPanelAppsAdapter.RowViewHolder>() {
+
+        private var items: List<PanelRowItem> = emptyList()
+
+        fun submit(newItems: List<PanelRowItem>) {
+            items = newItems
+            notifyDataSetChanged()
         }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowViewHolder {
+            val row = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                setPadding(dpToPx(8), dpToPx(7), dpToPx(8), dpToPx(7))
+                val rowBg = GradientDrawable().apply {
+                    cornerRadius = dpToPx(10).toFloat()
+                    setColor(Color.TRANSPARENT)
+                }
+                background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#3F3F46")), rowBg, null)
+            }
+
+            val iconFrame = FrameLayout(parent.context).apply {
+                val boxSize = dpToPx(34)
+                layoutParams = LinearLayout.LayoutParams(boxSize, boxSize)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#27272A"))
+                }
+            }
+            val iconView = ImageView(parent.context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            iconFrame.addView(iconView)
+            row.addView(iconFrame)
+
+            val labelView = TextView(parent.context).apply {
+                textSize = 13f
+                maxLines = 1
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setPadding(dpToPx(12), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(labelView)
+
+            return RowViewHolder(row, iconView, labelView)
+        }
+
+        override fun onBindViewHolder(holder: RowViewHolder, position: Int) {
+            when (val item = items[position]) {
+                is PanelRowItem.App -> {
+                    holder.iconView.setImageDrawable(item.icon)
+                    holder.iconView.clearColorFilter()
+                    val p = dpToPx(1)
+                    holder.iconView.setPadding(p, p, p, p)
+                    holder.labelView.text = item.label
+                    holder.itemView.setOnClickListener { onAppClick(item.packageName) }
+                }
+                is PanelRowItem.AddButton -> {
+                    holder.iconView.setImageDrawable(item.icon)
+                    holder.iconView.setColorFilter(Color.WHITE)
+                    val p = dpToPx(7)
+                    holder.iconView.setPadding(p, p, p, p)
+                    holder.labelView.text = "Manage Apps"
+                    holder.itemView.setOnClickListener { onAddAppClick() }
+                }
+            }
+        }
+
+        inner class RowViewHolder(
+            root: View,
+            val iconView: ImageView,
+            val labelView: TextView
+        ) : RecyclerView.ViewHolder(root)
     }
 }

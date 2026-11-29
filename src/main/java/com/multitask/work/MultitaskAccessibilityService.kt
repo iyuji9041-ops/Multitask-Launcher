@@ -3,20 +3,31 @@ package com.multitask.work
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 
 /**
  * Multitask Accessibility Service:
- * 1. Triggers Android split-screen docking via GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN.
- * 2. Monitors the active foreground application package and label so that the user
- *    can transform the currently active app between Fullscreen and Floating Freeform window modes.
+ * 1. Triggers Android split-screen docking via GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN (mirroring
+ *    Smart Edge's PanelAccessibilityService strategy: direct AccessibilityService context for
+ *    BAL exemption, toggle result check, and Vivo/iQOO handling).
+ * 2. Monitors the active foreground application package and label so the user can transform
+ *    the currently active app between Fullscreen and Floating Freeform window modes.
  */
 class MultitaskAccessibilityService : AccessibilityService() {
 
     companion object {
         const val ACTION_ENTER_SPLIT_SCREEN = "com.multitask.work.action.ENTER_SPLIT_SCREEN"
+        const val ACTION_SPLIT_SCREEN = "com.multitask.work.action.SPLIT_SCREEN"
+        const val EXTRA_PKG = "pkg"
+
+        @Volatile
+        var instance: MultitaskAccessibilityService? = null
+            private set
 
         @Volatile
         var isRunning = false
@@ -30,7 +41,6 @@ class MultitaskAccessibilityService : AccessibilityService() {
         var currentForegroundLabel: String? = null
             private set
 
-        // Common launcher and system UI package prefixes to filter out so we detect actual user apps
         private val SYSTEM_IGNORED_PACKAGES = setOf(
             "com.multitask.work",
             "com.android.systemui",
@@ -44,8 +54,7 @@ class MultitaskAccessibilityService : AccessibilityService() {
         )
 
         /**
-         * Checks whether the user has actually flipped this service on in
-         * Settings > Accessibility, independent of whether it's connected right now.
+         * Checks whether the user has flipped this service on in Settings > Accessibility.
          */
         fun isEnabledInSystemSettings(context: Context): Boolean {
             if (isRunning) return true
@@ -65,22 +74,79 @@ class MultitaskAccessibilityService : AccessibilityService() {
 
         fun getActiveApp(context: Context): Pair<String, String>? {
             val pkg = currentForegroundPackage ?: return null
-            val label = currentForegroundLabel ?: WindowLaunchHelper.getAppLabel(context, pkg)
+            val label = currentForegroundLabel ?: AppCache.getLabel(context, pkg)
             return Pair(pkg, label)
+        }
+
+        private fun isVivoDevice(): Boolean {
+            val manufacturer = Build.MANUFACTURER.lowercase()
+            return manufacturer.contains("vivo") || manufacturer.contains("iqoo")
+        }
+
+        /**
+         * Directly triggers Split Screen from the active AccessibilityService instance if connected
+         * (matching Smart Edge's PanelAccessibilityService.triggerSplitScreen).
+         */
+        fun triggerSplitScreen(context: Context, targetPackage: String): Boolean {
+            val service = instance
+            if (service != null) {
+                service.performSplitScreenLaunch(targetPackage)
+                return true
+            }
+            if (!isEnabledInSystemSettings(context)) return false
+            val intent = Intent(context, MultitaskAccessibilityService::class.java).apply {
+                action = ACTION_SPLIT_SCREEN
+                putExtra(EXTRA_PKG, targetPackage)
+            }
+            context.startService(intent)
+            return true
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         isRunning = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_ENTER_SPLIT_SCREEN) {
-            @Suppress("DEPRECATION")
-            performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        when (intent?.action) {
+            ACTION_ENTER_SPLIT_SCREEN -> {
+                @Suppress("DEPRECATION")
+                performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            }
+            ACTION_SPLIT_SCREEN -> {
+                val pkg = intent.getStringExtra(EXTRA_PKG)
+                if (!pkg.isNullOrBlank()) {
+                    performSplitScreenLaunch(pkg)
+                }
+            }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Strategy ported from Smart Edge (PanelAccessibilityService.triggerSplitScreen):
+     * - On Vivo/OriginOS/FuntouchOS, GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN blocks/glitches split;
+     *   launch directly with split-screen windowing flags & bounds.
+     * - On standard AOSP/MIUI/OneUI/ColorOS, call GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN, inspect
+     *   whether it succeeded (1000ms settle delay if true, 500ms if false), and launch the
+     *   second app from this AccessibilityService context (exempt from Android 14+ BAL blocks).
+     */
+    fun performSplitScreenLaunch(targetPackage: String) {
+        if (isVivoDevice()) {
+            WindowLaunchHelper.launchSplitScreenTarget(this, targetPackage)
+            return
+        }
+
+        @Suppress("DEPRECATION")
+        val toggled = performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        val delayMs = if (toggled) 1000L else 500L
+        mainHandler.postDelayed({
+            WindowLaunchHelper.launchSplitScreenTarget(this, targetPackage)
+        }, delayMs)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -89,17 +155,28 @@ class MultitaskAccessibilityService : AccessibilityService() {
         if (eventPackage.isBlank() || eventPackage in SYSTEM_IGNORED_PACKAGES) return
 
         currentForegroundPackage = eventPackage
-        try {
+        currentForegroundLabel = AppCache.getEntry(eventPackage)?.label ?: try {
             val appInfo = packageManager.getApplicationInfo(eventPackage, 0)
-            currentForegroundLabel = packageManager.getApplicationLabel(appInfo).toString()
-        } catch (e: Exception) {
-            currentForegroundLabel = eventPackage
+            packageManager.getApplicationLabel(appInfo).toString()
+        } catch (_: Exception) {
+            eventPackage
         }
     }
 
     override fun onInterrupt() {}
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (instance === this) {
+            instance = null
+        }
+        isRunning = false
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) {
+            instance = null
+        }
         isRunning = false
         currentForegroundPackage = null
         currentForegroundLabel = null

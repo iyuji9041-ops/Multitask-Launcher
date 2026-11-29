@@ -1,11 +1,6 @@
 package com.multitask.work.ui.tabs
 
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
@@ -37,174 +30,105 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.multitask.work.AppPickerActivity
-import com.multitask.work.LauncherPreferences
+import com.multitask.work.CachedAppEntry
 import com.multitask.work.R
-import com.multitask.work.WindowLaunchHelper
 
 @Composable
 fun AppsTab(
     favoriteApps: List<String>,
+    cachedApps: Map<String, CachedAppEntry>,
     contentPadding: PaddingValues,
     onLaunchApp: (String) -> Unit,
     onOpenAppPicker: () -> Unit,
     onRemoveApp: (String) -> Unit
 ) {
-    val context = LocalContext.current
+    val visibleApps = remember(favoriteApps, cachedApps) {
+        favoriteApps.mapNotNull { pkg -> cachedApps[pkg] }
+    }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .padding(contentPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = contentPadding.calculateBottomPadding() + 12.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header card
-            ElevatedCard(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            item(key = "header") {
+                ElevatedCard(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_nav_customize),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Panel Shortcuts",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${favoriteApps.size} apps pinned to edge panel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenAppPicker,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("+ Add Apps")
-                    }
-                }
-            }
-
-            // Quick default shortcuts card
-            ElevatedCard(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Built-in System Tools",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onLaunchApp(WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) }
-                            .padding(8.dp),
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(40.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_action_open_app),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
+                            Icon(
+                                painter = painterResource(R.drawable.ic_nav_customize),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Panel Apps",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${favoriteApps.size} apps ready for floating window",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = WindowLaunchHelper.getDefaultBrowserLabel(context),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "System default web browser",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(onClick = { onLaunchApp(WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) }) {
-                            Text("Launch")
+                        Button(
+                            onClick = onOpenAppPicker,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Manage")
                         }
                     }
                 }
             }
 
-            // Pinned Apps List Card
-            ElevatedCard(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Pinned Applications",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    if (favoriteApps.isEmpty()) {
+            if (visibleApps.isEmpty()) {
+                item(key = "empty") {
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 24.dp),
+                                .padding(vertical = 28.dp, horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -216,36 +140,44 @@ fun AppsTab(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "No apps pinned yet",
+                                    text = if (favoriteApps.isEmpty()) "No apps pinned yet" else "Loading installed apps...",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "Tap '+ Add Apps' to select shortcuts for your edge dock.",
+                                    text = "Tap 'Manage' to customize which apps appear in your edge dock.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                    } else {
-                        favoriteApps.forEachIndexed { index, pkg ->
-                            if (index > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                            val label = remember(pkg) { WindowLaunchHelper.getAppLabel(context, pkg) }
-                            val icon = remember(pkg) {
-                                try {
-                                    context.packageManager.getApplicationIcon(pkg)
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            }
-                            val cachedBitmap = remember(icon) { icon?.toCachedImageBitmap() }
+                    }
+                }
+            } else {
+                item(key = "section_title") {
+                    Text(
+                        text = "Ready Applications",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
 
+                itemsIndexed(
+                    items = visibleApps,
+                    key = { _, app -> app.packageName }
+                ) { index, app ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -254,43 +186,35 @@ fun AppsTab(
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     modifier = Modifier.size(40.dp)
                                 ) {
-                                    if (cachedBitmap != null) {
-                                        Image(
-                                            bitmap = cachedBitmap,
-                                            contentDescription = label,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                    } else {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_action_open_app),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
+                                    Image(
+                                        bitmap = app.iconBitmap,
+                                        contentDescription = app.label,
+                                        modifier = Modifier.size(40.dp)
+                                    )
                                 }
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = label,
+                                        text = app.label,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = pkg,
+                                        text = app.packageName,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    OutlinedButton(onClick = { onLaunchApp(pkg) }) {
+                                    OutlinedButton(onClick = { onLaunchApp(app.packageName) }) {
                                         Text("Launch")
                                     }
-                                    IconButton(onClick = { onRemoveApp(pkg) }) {
+                                    IconButton(onClick = { onRemoveApp(app.packageName) }) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_ui_reset),
                                             contentDescription = "Remove",
@@ -300,18 +224,16 @@ fun AppsTab(
                                     }
                                 }
                             }
+                            if (index < visibleApps.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
-
-private fun Drawable.toCachedImageBitmap(size: Int = 96): androidx.compose.ui.graphics.ImageBitmap {
-    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bitmap)
-    setBounds(0, 0, size, size)
-    draw(canvas)
-    return bitmap.asImageBitmap()
 }

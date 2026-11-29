@@ -7,13 +7,25 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
 /**
- * Lets the user flip the floating bubble on/off directly from the Quick Settings shade,
- * without opening the app -- the "quick toggle" Smart Edge also exposes for its sidebar.
+ * Lets the user flip the floating edge handle on/off directly from the Quick Settings shade,
+ * and keeps LauncherPreferences synced when the tile is added, removed, or queried.
  */
 class MultitaskTileService : TileService() {
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        LauncherPreferences.setQuickTileAdded(this, true)
+        refreshTile()
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        LauncherPreferences.setQuickTileAdded(this, false)
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        LauncherPreferences.setQuickTileAdded(this, true)
         refreshTile()
     }
 
@@ -44,8 +56,6 @@ class MultitaskTileService : TileService() {
         super.onClick()
 
         if (!Settings.canDrawOverlays(this)) {
-            // Can't start the overlay without this permission -- send the user to the
-            // dashboard to grant it rather than failing silently.
             val openApp = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -58,7 +68,6 @@ class MultitaskTileService : TileService() {
             return
         }
 
-        // Instant optimistic tile update for zero-delay visual response
         val willRun = !FloatingService.isRunning
         val tile = qsTile
         if (tile != null) {

@@ -3,15 +3,11 @@ package com.multitask.work.ui.tabs
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +34,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -46,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,38 +50,73 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.multitask.work.CachedAppEntry
 import com.multitask.work.MultitaskAccessibilityService
 import com.multitask.work.MultitaskTileService
 import com.multitask.work.R
 import com.multitask.work.WindowLaunchHelper
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherTab(
     isServiceRunning: Boolean,
     hasOverlayPermission: Boolean,
+    hasAccessibilityPermission: Boolean,
+    isTileAdded: Boolean,
     currentMode: WindowLaunchHelper.LaunchMode,
     favoriteApps: List<String>,
+    cachedApps: Map<String, CachedAppEntry>,
     contentPadding: PaddingValues,
-    onToggleService: (Boolean) -> Unit,
+    onOpenSetupInSettings: () -> Unit,
     onSelectMode: (WindowLaunchHelper.LaunchMode) -> Unit,
     onLaunchApp: (String) -> Unit,
     onOpenAppPicker: () -> Unit,
-    onRequestOverlayPermission: () -> Unit
+    onTileAdded: () -> Unit
 ) {
     val context = LocalContext.current
     var activeApp by remember { mutableStateOf(MultitaskAccessibilityService.getActiveApp(context)) }
-    val isA11yEnabled = MultitaskAccessibilityService.isEnabledInSystemSettings(context)
     var showQuickTileDialog by remember { mutableStateOf(false) }
+
+    val quickLaunchEntries = remember(favoriteApps, cachedApps) {
+        favoriteApps.mapNotNull { pkg -> cachedApps[pkg] }.take(24)
+    }
+
+    val isSetupComplete = hasOverlayPermission && hasAccessibilityPermission
+
+    fun requestQuickTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val sbm = context.getSystemService(StatusBarManager::class.java)
+            sbm?.requestAddTileService(
+                ComponentName(context, MultitaskTileService::class.java),
+                "Multitask Bubble",
+                Icon.createWithResource(context, R.drawable.ic_qs_tile),
+                context.mainExecutor
+            ) { resultCode ->
+                when (resultCode) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> {
+                        onTileAdded()
+                        Toast.makeText(context, "Quick Settings tile added!", Toast.LENGTH_SHORT).show()
+                    }
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                        onTileAdded()
+                        Toast.makeText(context, "Quick Settings tile is already added", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        Toast.makeText(context, "Quick Settings tile not added", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } else {
+            showQuickTileDialog = true
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -129,7 +158,7 @@ fun LauncherTab(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "100% offline, sleek edge dock, floating window engine with instant app switching.",
+                            text = "100% offline, sleek edge dock, floating window & split screen engine.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -137,29 +166,25 @@ fun LauncherTab(
                 }
             }
 
-            // 2. Service Control ActionCard
+            // 2. Unified Setup & Edge Handle Status Shortcut -> Points to Settings Setup section
             ActionCard(
-                iconRes = R.drawable.ic_nav_touchpad,
-                iconTint = MaterialTheme.colorScheme.primary,
-                title = "Floating Edge Handle",
-                subtitle = when {
-                    !hasOverlayPermission -> "Requires 'Display over other apps' permission."
-                    isServiceRunning -> "Active — edge handle is docked and ready to expand."
-                    else -> "Currently stopped. Turn on to display the edge bar."
+                iconRes = if (isServiceRunning) R.drawable.ic_ui_check else R.drawable.ic_nav_touchpad,
+                iconTint = if (isServiceRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                title = when {
+                    !isSetupComplete -> "Setup & Floating Edge Handle"
+                    isServiceRunning -> "Floating Edge Handle Active"
+                    else -> "Setup Ready • Edge Handle Off"
                 },
-                onClick = {
-                    if (!hasOverlayPermission) {
-                        onRequestOverlayPermission()
-                    } else {
-                        onToggleService(!isServiceRunning)
-                    }
-                }
+                subtitle = when {
+                    !isSetupComplete -> "Complete permissions & turn on Floating Edge Handle in Settings."
+                    isServiceRunning -> "Edge handle is docked and ready. Manage setup & position in Settings."
+                    else -> "Setup complete! Turn on Floating Edge Handle in Settings."
+                },
+                onClick = onOpenSetupInSettings
             ) {
-                Switch(
-                    checked = isServiceRunning && hasOverlayPermission,
-                    onCheckedChange = { onToggleService(it) },
-                    enabled = hasOverlayPermission || isServiceRunning
-                )
+                OutlinedButton(onClick = onOpenSetupInSettings) {
+                    Text(if (isSetupComplete) "Manage" else "Setup")
+                }
             }
 
             // 3. Launch Mode Selector Card
@@ -191,7 +216,7 @@ fun LauncherTab(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Choose how apps open: Floating window, Split Screen, or Fullscreen",
+                                text = "Choose how apps open: Floating window, Fullscreen, or Split Screen",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -204,7 +229,7 @@ fun LauncherTab(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        WindowLaunchHelper.LaunchMode.values().forEach { mode ->
+                        WindowLaunchHelper.LaunchMode.entries.forEach { mode ->
                             val isSelected = currentMode == mode
                             FilterChip(
                                 selected = isSelected,
@@ -288,9 +313,9 @@ fun LauncherTab(
                         }
                     }
 
-                    if (!isA11yEnabled) {
+                    if (!hasAccessibilityPermission) {
                         Text(
-                            text = "Requires Accessibility Service to detect the foreground app.",
+                            text = "Requires Accessibility Service (enable in Settings > Setup).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -307,7 +332,7 @@ fun LauncherTab(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("🗗 Float")
+                                Text("Float")
                             }
 
                             Button(
@@ -319,14 +344,14 @@ fun LauncherTab(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                             ) {
-                                Text("⛶ Fullscreen", color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Text("Fullscreen", color = MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                         }
                     }
                 }
             }
 
-            // 5. Quick Launch Strip
+            // 5. Quick Launch Strip (no built-in browser shortcut, all installed apps pre-cached)
             ElevatedCard(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.elevatedCardColors(
@@ -343,47 +368,37 @@ fun LauncherTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Quick Launch",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Tap any app to test-launch in ${currentMode.label}",
+                                text = "Tap any app to open in ${currentMode.label}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         TextButton(onClick = onOpenAppPicker) {
-                            Text("+ Add")
+                            Text("Manage")
                         }
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item {
-                            QuickLaunchTile(
-                                label = WindowLaunchHelper.getDefaultBrowserLabel(context),
-                                icon = null,
-                                accent = MaterialTheme.colorScheme.primaryContainer,
-                                onClick = { onLaunchApp(WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) }
-                            )
-                        }
-
-                        items(favoriteApps, key = { it }) { pkg ->
-                            val icon = remember(pkg) {
-                                try {
-                                    context.packageManager.getApplicationIcon(pkg)
-                                } catch (e: PackageManager.NameNotFoundException) {
-                                    null
-                                }
-                            }
-                            if (icon != null) {
+                    if (quickLaunchEntries.isEmpty()) {
+                        Text(
+                            text = if (favoriteApps.isEmpty()) "No apps selected yet." else "Loading apps...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(quickLaunchEntries, key = { it.packageName }) { app ->
                                 QuickLaunchTile(
-                                    label = WindowLaunchHelper.getAppLabel(context, pkg),
-                                    icon = icon,
+                                    label = app.label,
+                                    iconBitmap = app.iconBitmap,
                                     accent = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    onClick = { onLaunchApp(pkg) }
+                                    onClick = { onLaunchApp(app.packageName) }
                                 )
                             }
                         }
@@ -391,40 +406,46 @@ fun LauncherTab(
                 }
             }
 
-            // 6. Quick Settings Tile Card
+            // 6. Quick Settings Tile Card (with proper right tick when added)
             ActionCard(
-                iconRes = R.drawable.ic_ui_tile,
+                iconRes = if (isTileAdded) R.drawable.ic_ui_check else R.drawable.ic_ui_tile,
                 iconTint = MaterialTheme.colorScheme.primary,
                 title = "Quick Settings Tile",
-                subtitle = "Toggle Multitask Overlay ON/OFF with 1 tap from your notification shade.",
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val sbm = context.getSystemService(StatusBarManager::class.java)
-                        sbm?.requestAddTileService(
-                            ComponentName(context, MultitaskTileService::class.java),
-                            "Multitask Bubble",
-                            Icon.createWithResource(context, R.drawable.ic_qs_tile),
-                            context.mainExecutor
-                        ) { }
-                    } else {
-                        showQuickTileDialog = true
-                    }
-                }
+                subtitle = if (isTileAdded) {
+                    "Added to Quick Settings — 1-tap toggle ready in notification shade."
+                } else {
+                    "Toggle Multitask Overlay ON/OFF with 1 tap from your notification shade."
+                },
+                onClick = { requestQuickTile() }
             ) {
-                OutlinedButton(onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val sbm = context.getSystemService(StatusBarManager::class.java)
-                        sbm?.requestAddTileService(
-                            ComponentName(context, MultitaskTileService::class.java),
-                            "Multitask Bubble",
-                            Icon.createWithResource(context, R.drawable.ic_qs_tile),
-                            context.mainExecutor
-                        ) { }
-                    } else {
-                        showQuickTileDialog = true
+                if (isTileAdded) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_ui_check),
+                                contentDescription = "Added",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Added",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
-                }) {
-                    Text(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Add Tile" else "How")
+                } else {
+                    OutlinedButton(onClick = { requestQuickTile() }) {
+                        Text(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Add Tile" else "How")
+                    }
                 }
             }
         }
@@ -438,7 +459,15 @@ fun LauncherTab(
                 Text("Swipe down twice from the top of your screen, tap Edit (pencil icon), and drag \"Multitask Bubble\" into your active Quick Settings tiles.")
             },
             confirmButton = {
-                TextButton(onClick = { showQuickTileDialog = false }) { Text("OK") }
+                Button(onClick = {
+                    onTileAdded()
+                    showQuickTileDialog = false
+                }) {
+                    Text("Mark as Added")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickTileDialog = false }) { Text("Close") }
             }
         )
     }
@@ -488,23 +517,13 @@ fun ActionCard(
     }
 }
 
-private fun Drawable.toCachedImageBitmap(size: Int = 96): androidx.compose.ui.graphics.ImageBitmap {
-    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bitmap)
-    setBounds(0, 0, size, size)
-    draw(canvas)
-    return bitmap.asImageBitmap()
-}
-
 @Composable
 private fun QuickLaunchTile(
     label: String,
-    icon: Drawable?,
+    iconBitmap: ImageBitmap,
     accent: Color,
     onClick: () -> Unit
 ) {
-    val cachedBitmap = remember(icon) { icon?.toCachedImageBitmap() }
-
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -516,28 +535,18 @@ private fun QuickLaunchTile(
             color = accent,
             modifier = Modifier.size(48.dp)
         ) {
-            if (cachedBitmap != null) {
-                Image(
-                    bitmap = cachedBitmap,
-                    contentDescription = label,
-                    modifier = Modifier.size(48.dp)
-                )
-            } else {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_action_open_app),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+            Image(
+                bitmap = iconBitmap,
+                contentDescription = label,
+                modifier = Modifier.size(48.dp)
+            )
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
     }

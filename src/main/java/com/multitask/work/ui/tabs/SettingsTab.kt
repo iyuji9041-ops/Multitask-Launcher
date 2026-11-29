@@ -1,9 +1,9 @@
 package com.multitask.work.ui.tabs
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,32 +51,39 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.multitask.work.LauncherPreferences
-import com.multitask.work.MultitaskAccessibilityService
 import com.multitask.work.R
 import com.multitask.work.WindowLaunchHelper
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsTab(
+    isServiceRunning: Boolean,
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
     diagnostic: WindowLaunchHelper.FreeformDiagnostic,
     contentPadding: PaddingValues,
+    onToggleService: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibilityPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
     var showBatteryTips by remember { mutableStateOf(false) }
     var showA11yDialog by remember { mutableStateOf(false) }
 
     var isRightEdge by remember { mutableStateOf(LauncherPreferences.isEdgeBarOnRight(context)) }
-    var yFraction by remember { mutableFloatStateOf(LauncherPreferences.getEdgeBarYFraction(context)) }
+    var yFraction by remember(isLandscape) {
+        mutableFloatStateOf(LauncherPreferences.getEdgeBarYFraction(context, isLandscape))
+    }
 
     var hasNotifPermission by remember {
         mutableStateOf(
@@ -108,43 +115,17 @@ fun SettingsTab(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Edge Handle Appearance & Docking
-            SettingsSectionCard(title = "Edge Handle Dock & Position") {
-                SettingsToggleRow(
-                    title = "Dock on Right Screen Edge",
-                    subtitle = if (isRightEdge) "Edge handle is docked to the right edge" else "Edge handle is docked to the left edge",
-                    checked = isRightEdge,
-                    onCheckedChange = { onRight ->
-                        isRightEdge = onRight
-                        LauncherPreferences.setEdgeBarOnRight(context, onRight)
-                    }
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SettingsSliderRow(
-                    label = "Vertical Screen Position (Y%)",
-                    valueText = "${(yFraction * 100).roundToInt()}%",
-                    value = yFraction,
-                    range = 0.10f..0.90f,
-                    onValueChange = { newVal ->
-                        yFraction = newVal
-                        LauncherPreferences.setEdgeBarYFraction(context, newVal)
-                    }
-                )
-            }
-
-            // 2. System Permissions
-            SettingsSectionCard(title = "Permissions & System Services") {
+            // 1. Setup Process + Floating Edge Handle ON/OFF unified FIRST
+            SettingsSectionCard(title = "1. Setup & Floating Edge Handle") {
                 SettingsActionRow(
                     iconRes = if (hasOverlayPermission) R.drawable.ic_ui_check else R.drawable.ic_ui_accessibility,
                     iconTint = if (hasOverlayPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    title = "Display Over Other Apps",
-                    subtitle = if (hasOverlayPermission) "Granted — persistent edge overlay active." else "Required to draw the edge handle over other apps.",
+                    title = "Step 1 • Display Over Other Apps",
+                    subtitle = if (hasOverlayPermission) "Granted — edge handle can draw over apps." else "Required first to show the floating edge handle.",
                     onClick = onRequestOverlayPermission
                 ) {
                     OutlinedButton(onClick = onRequestOverlayPermission) {
-                        Text(if (hasOverlayPermission) "Settings" else "Allow")
+                        Text(if (hasOverlayPermission) "Granted" else "Allow")
                     }
                 }
 
@@ -153,8 +134,8 @@ fun SettingsTab(
                 SettingsActionRow(
                     iconRes = if (hasAccessibilityPermission) R.drawable.ic_ui_check else R.drawable.ic_ui_accessibility,
                     iconTint = if (hasAccessibilityPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    title = "Accessibility Service",
-                    subtitle = if (hasAccessibilityPermission) "Active — Split Screen docking & app transformation ready." else "Required for Split Screen and detecting active apps.",
+                    title = "Step 2 • Accessibility Service",
+                    subtitle = if (hasAccessibilityPermission) "Active — Split Screen & live app transform ready." else "Required for Split Screen docking and active app detection.",
                     onClick = { showA11yDialog = true }
                 ) {
                     OutlinedButton(onClick = { showA11yDialog = true }) {
@@ -166,10 +147,10 @@ fun SettingsTab(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     SettingsActionRow(
-                        iconRes = R.drawable.ic_ui_bell,
+                        iconRes = if (hasNotifPermission) R.drawable.ic_ui_check else R.drawable.ic_ui_bell,
                         iconTint = MaterialTheme.colorScheme.primary,
-                        title = "Foreground Notification",
-                        subtitle = if (hasNotifPermission) "Allows active background overlay notification." else "Grant notification permission so Android keeps overlay running.",
+                        title = "Step 3 • Foreground Notification",
+                        subtitle = if (hasNotifPermission) "Granted — keeps overlay running reliably." else "Allow notification permission so Android keeps service alive.",
                         onClick = {
                             if (!hasNotifPermission) {
                                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -186,18 +167,17 @@ fun SettingsTab(
                         )
                     }
                 }
-            }
 
-            // 3. Freeform Window Engine Diagnostics
-            SettingsSectionCard(title = "Freeform Window Engine Diagnostics") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 SettingsActionRow(
                     iconRes = if (diagnostic.isDesktopModePossible) R.drawable.ic_ui_check else R.drawable.ic_ui_help,
                     iconTint = if (diagnostic.isDesktopModePossible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    title = "System Freeform Mode",
+                    title = "Step 4 • System Freeform Mode",
                     subtitle = if (diagnostic.isDesktopModePossible) {
-                        "Freeform multi-window mode is fully supported by your device."
+                        "Freeform floating windows supported by your device."
                     } else {
-                        "Turn on \"Enable freeform windows\" in Developer Options for full floating window support."
+                        "Enable 'Enable freeform windows' in Developer Options if floating fails."
                     },
                     onClick = {
                         context.startActivity(
@@ -217,10 +197,99 @@ fun SettingsTab(
                         Text("Dev Options")
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Floating Edge Handle ON/OFF unified right at the end of Setup
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isServiceRunning && hasOverlayPermission) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (!hasOverlayPermission) {
+                                onRequestOverlayPermission()
+                            } else {
+                                onToggleService(!isServiceRunning)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_touchpad),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Floating Edge Handle",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = when {
+                                    !hasOverlayPermission -> "Complete Step 1 first to turn on Edge Handle."
+                                    isServiceRunning -> "ON — edge handle is docked on screen."
+                                    else -> "OFF — switch on after completing setup above."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isServiceRunning && hasOverlayPermission,
+                            onCheckedChange = { turnOn ->
+                                if (turnOn && !hasOverlayPermission) {
+                                    onRequestOverlayPermission()
+                                } else {
+                                    onToggleService(turnOn)
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
-            // 4. Keep Service Alive & Battery Tips
-            SettingsSectionCard(title = "Background Stability") {
+            // 2. Edge Handle Appearance & Docking
+            SettingsSectionCard(title = "2. Edge Handle Dock & Position") {
+                SettingsToggleRow(
+                    title = "Dock on Right Screen Edge",
+                    subtitle = if (isRightEdge) "Edge handle is docked to the right edge" else "Edge handle is docked to the left edge",
+                    checked = isRightEdge,
+                    onCheckedChange = { onRight ->
+                        isRightEdge = onRight
+                        LauncherPreferences.setEdgeBarOnRight(context, onRight)
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsSliderRow(
+                    label = if (isLandscape) "Landscape Position (Y%)" else "Portrait Position (Y%)",
+                    valueText = "${(yFraction * 100).roundToInt()}%",
+                    value = yFraction,
+                    range = 0.10f..0.90f,
+                    onValueChange = { newVal ->
+                        yFraction = newVal
+                        LauncherPreferences.setEdgeBarYFraction(context, newVal, isLandscape)
+                    }
+                )
+            }
+
+            // 3. Keep Service Alive & Battery Tips
+            SettingsSectionCard(title = "3. Background Stability") {
                 SettingsActionRow(
                     iconRes = R.drawable.ic_ui_battery,
                     iconTint = MaterialTheme.colorScheme.primary,

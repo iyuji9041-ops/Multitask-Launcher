@@ -1,11 +1,5 @@
 package com.multitask.work
 
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,7 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -53,21 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.multitask.work.ui.theme.MyApplicationTheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
- * High-performance App Picker:
- * - Asynchronously loads installed apps on Dispatchers.IO to prevent UI freeze
- * - Caches rasterized icon bitmaps once to ensure 120 FPS buttery smooth scrolling
- * - Live syncs with LauncherPreferences in-memory cache
+ * High-performance App Picker backed by shared AppCache (instant open & 120 FPS LazyColumn).
  */
 class AppPickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,72 +68,29 @@ class AppPickerActivity : ComponentActivity() {
     }
 }
 
-data class InstalledAppEntry(
-    val packageName: String,
-    val label: String,
-    val iconBitmap: ImageBitmap
-)
-
-/**
- * Pre-rasterizes a Drawable into an immutable Bitmap for Compose.
- * Executed solely in background threads to avoid main-thread GC churn.
- */
-internal fun Drawable.toCachedBitmap(size: Int = 96): ImageBitmap {
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    setBounds(0, 0, size, size)
-    draw(canvas)
-    return bitmap.asImageBitmap()
-}
-
-private suspend fun loadLaunchableAppsAsync(context: Context): List<InstalledAppEntry> =
-    withContext(Dispatchers.IO) {
-        val pm = context.packageManager
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolvedApps = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-
-        resolvedApps
-            .asSequence()
-            .filter { it.activityInfo.packageName != context.packageName }
-            .distinctBy { it.activityInfo.packageName }
-            .map { info ->
-                val label = try {
-                    info.loadLabel(pm).toString()
-                } catch (e: Exception) {
-                    info.activityInfo.packageName
-                }
-                val icon = try {
-                    info.loadIcon(pm).toCachedBitmap(96)
-                } catch (e: Exception) {
-                    Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).asImageBitmap()
-                }
-                InstalledAppEntry(
-                    packageName = info.activityInfo.packageName,
-                    label = label,
-                    iconBitmap = icon
-                )
-            }
-            .sortedBy { it.label.lowercase() }
-            .toList()
-    }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppPickerScreen(onDone: () -> Unit) {
     val context = LocalContext.current
-    var allApps by remember { mutableStateOf<List<InstalledAppEntry>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var allApps by remember { mutableStateOf(AppCache.getCachedList()) }
+    var isLoading by remember { mutableStateOf(allApps.isEmpty()) }
     var searchQuery by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(LauncherPreferences.getFavoriteApps(context).toSet()) }
 
     LaunchedEffect(Unit) {
-        allApps = loadLaunchableAppsAsync(context)
-        isLoading = false
+        if (allApps.isEmpty()) {
+            allApps = AppCache.ensureLoadedAndAutoInitialized(context)
+            favorites = LauncherPreferences.getFavoriteApps(context).toSet()
+            isLoading = false
+        }
     }
 
     val filteredApps = remember(searchQuery, allApps) {
         if (searchQuery.isBlank()) allApps
-        else allApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
+        else allApps.filter {
+            it.label.contains(searchQuery, ignoreCase = true) ||
+                it.packageName.contains(searchQuery, ignoreCase = true)
+        }
     }
 
     Scaffold(
@@ -156,7 +100,7 @@ fun AppPickerScreen(onDone: () -> Unit) {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Add Apps to Panel",
+                        text = "Manage Panel Apps",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -164,7 +108,7 @@ fun AppPickerScreen(onDone: () -> Unit) {
                 navigationIcon = {
                     IconButton(onClick = onDone) {
                         Icon(
-                            imageVector = Icons.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -192,7 +136,11 @@ fun AppPickerScreen(onDone: () -> Unit) {
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(
+                                Icons.Filled.Clear,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },

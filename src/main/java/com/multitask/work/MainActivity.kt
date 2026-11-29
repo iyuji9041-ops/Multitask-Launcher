@@ -14,7 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,11 +62,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.multitask.work.ui.tabs.AppsTab
 import com.multitask.work.ui.tabs.LauncherTab
 import com.multitask.work.ui.tabs.SettingsTab
 import com.multitask.work.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 private data class NavTabItem(
     val label: String,
@@ -92,34 +95,92 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    androidx.compose.foundation.ExperimentalFoundationApi::class
-)
 @Composable
 fun MultitaskMainScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibilityPermission by remember {
         mutableStateOf(MultitaskAccessibilityService.isEnabledInSystemSettings(context))
     }
     var isServiceRunning by remember { mutableStateOf(FloatingService.isRunning) }
-    var currentMode by remember { mutableStateOf(FloatingService.activeLaunchMode) }
-    var diagnosticInfo by remember { mutableStateOf(WindowLaunchHelper.checkFreeformSupport(context)) }
+    var currentMode by remember {
+        mutableStateOf(
+            if (FloatingService.isRunning) FloatingService.activeLaunchMode
+            else LauncherPreferences.getDefaultLaunchMode(context)
+        )
+    }
+    var diagnosticInfo by remember {
+        mutableStateOf(
+            WindowLaunchHelper.FreeformDiagnostic(
+                isDeveloperOptionEnabled = false,
+                hasFreeformFeature = false,
+                isDesktopModePossible = true,
+                notes = "Checking freeform support..."
+            )
+        )
+    }
     var favoriteApps by remember { mutableStateOf(LauncherPreferences.getFavoriteApps(context)) }
+    var cachedAppEntries by remember {
+        mutableStateOf(AppCache.getCachedList().associateBy { it.packageName })
+    }
+    var isTileAdded by remember { mutableStateOf(LauncherPreferences.isQuickTileAdded(context)) }
 
-    // Re-check state on resume
+    // Background-load all installed apps & auto-initialize all apps for floating window
+    LaunchedEffect(Unit) {
+        val diag = withContext(Dispatchers.IO) {
+            WindowLaunchHelper.checkFreeformSupport(context)
+        }
+        diagnosticInfo = diag
+
+        val entries = AppCache.ensureLoadedAndAutoInitialized(context)
+        cachedAppEntries = entries.associateBy { it.packageName }
+        favoriteApps = LauncherPreferences.getFavoriteApps(context)
+    }
+
+    // Listen for favorites and quick tile updates in real time
+    DisposableEffect(context) {
+        val favListener: () -> Unit = {
+            favoriteApps = LauncherPreferences.getFavoriteApps(context)
+        }
+        val tileListener: (Boolean) -> Unit = { added ->
+            isTileAdded = added
+        }
+        LauncherPreferences.addOnChangeListener(favListener)
+        LauncherPreferences.addOnTileStateListener(tileListener)
+        onDispose {
+            LauncherPreferences.removeOnChangeListener(favListener)
+            LauncherPreferences.removeOnTileStateListener(tileListener)
+        }
+    }
+
+    // Re-check permission & service state on resume without blocking main thread
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = Settings.canDrawOverlays(context)
                 hasAccessibilityPermission = MultitaskAccessibilityService.isEnabledInSystemSettings(context)
                 isServiceRunning = FloatingService.isRunning
-                currentMode = FloatingService.activeLaunchMode
-                diagnosticInfo = WindowLaunchHelper.checkFreeformSupport(context)
+                currentMode = if (FloatingService.isRunning) {
+                    FloatingService.activeLaunchMode
+                } else {
+                    LauncherPreferences.getDefaultLaunchMode(context)
+                }
+                isTileAdded = LauncherPreferences.isQuickTileAdded(context)
                 favoriteApps = LauncherPreferences.getFavoriteApps(context)
+                scope.launch {
+                    val diag = withContext(Dispatchers.IO) {
+                        WindowLaunchHelper.checkFreeformSupport(context)
+                    }
+                    diagnosticInfo = diag
+                    if (AppCache.getCachedList().isEmpty()) {
+                        val entries = AppCache.ensureLoadedAndAutoInitialized(context)
+                        cachedAppEntries = entries.associateBy { it.packageName }
+                        favoriteApps = LauncherPreferences.getFavoriteApps(context)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -173,7 +234,16 @@ fun MultitaskMainScreen() {
     }
 
     val pagerState = rememberPagerState(pageCount = { MAIN_TABS.size })
-    val scope = rememberCoroutineScope()
+
+    fun switchToTab(index: Int) {
+        scope.launch {
+            if (abs(pagerState.currentPage - index) > 1) {
+                pagerState.scrollToPage(index)
+            } else {
+                pagerState.animateScrollToPage(index, animationSpec = tween(durationMillis = 140))
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -200,10 +270,17 @@ fun MultitaskMainScreen() {
                 actions = {
                     IconButton(
                         onClick = {
-                            diagnosticInfo = WindowLaunchHelper.checkFreeformSupport(context)
+                            scope.launch {
+                                diagnosticInfo = withContext(Dispatchers.IO) {
+                                    WindowLaunchHelper.checkFreeformSupport(context)
+                                }
+                                val entries = AppCache.loadAllLaunchableApps(context, forceRefresh = true)
+                                cachedAppEntries = entries.associateBy { it.packageName }
+                            }
                             isServiceRunning = FloatingService.isRunning
                             hasOverlayPermission = Settings.canDrawOverlays(context)
                             hasAccessibilityPermission = MultitaskAccessibilityService.isEnabledInSystemSettings(context)
+                            isTileAdded = LauncherPreferences.isQuickTileAdded(context)
                             favoriteApps = LauncherPreferences.getFavoriteApps(context)
                             Toast.makeText(context, "Refreshed status", Toast.LENGTH_SHORT).show()
                         }
@@ -229,6 +306,7 @@ fun MultitaskMainScreen() {
         ) {
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 2,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val tabContentPadding = PaddingValues(bottom = 104.dp)
@@ -236,50 +314,43 @@ fun MultitaskMainScreen() {
                     0 -> LauncherTab(
                         isServiceRunning = isServiceRunning,
                         hasOverlayPermission = hasOverlayPermission,
+                        hasAccessibilityPermission = hasAccessibilityPermission,
+                        isTileAdded = isTileAdded,
                         currentMode = currentMode,
                         favoriteApps = favoriteApps,
+                        cachedApps = cachedAppEntries,
                         contentPadding = tabContentPadding,
-                        onToggleService = { turnOn ->
-                            if (turnOn) startOverlayService() else stopOverlayService()
-                        },
+                        onOpenSetupInSettings = { switchToTab(2) },
                         onSelectMode = { newMode ->
                             currentMode = newMode
-                            if (isServiceRunning && newMode != FloatingService.activeLaunchMode) {
-                                val toggleIntent = Intent(context, FloatingService::class.java).apply {
-                                    action = FloatingService.ACTION_TOGGLE_MODE
+                            LauncherPreferences.setDefaultLaunchMode(context, newMode)
+                            if (isServiceRunning) {
+                                val modeIntent = Intent(context, FloatingService::class.java).apply {
+                                    action = FloatingService.ACTION_SET_MODE
+                                    putExtra(FloatingService.EXTRA_MODE, newMode.name)
                                 }
-                                context.startService(toggleIntent)
+                                context.startService(modeIntent)
                             }
                         },
                         onLaunchApp = { pkg ->
-                            val result = if (pkg == WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) {
-                                WindowLaunchHelper.launchDefaultBrowser(context, currentMode)
-                            } else {
-                                WindowLaunchHelper.launchApp(context, pkg, currentMode)
-                            }
+                            val result = WindowLaunchHelper.launchApp(context, pkg, currentMode)
                             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                         },
                         onOpenAppPicker = {
                             context.startActivity(Intent(context, AppPickerActivity::class.java))
                         },
-                        onRequestOverlayPermission = {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
-                            )
-                            context.startActivity(intent)
+                        onTileAdded = {
+                            LauncherPreferences.setQuickTileAdded(context, true)
+                            isTileAdded = true
                         }
                     )
 
                     1 -> AppsTab(
                         favoriteApps = favoriteApps,
+                        cachedApps = cachedAppEntries,
                         contentPadding = tabContentPadding,
                         onLaunchApp = { pkg ->
-                            val result = if (pkg == WindowLaunchHelper.PSEUDO_PACKAGE_DEFAULT_BROWSER) {
-                                WindowLaunchHelper.launchDefaultBrowser(context, currentMode)
-                            } else {
-                                WindowLaunchHelper.launchApp(context, pkg, currentMode)
-                            }
+                            val result = WindowLaunchHelper.launchApp(context, pkg, currentMode)
                             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
                         },
                         onOpenAppPicker = {
@@ -292,10 +363,14 @@ fun MultitaskMainScreen() {
                     )
 
                     else -> SettingsTab(
+                        isServiceRunning = isServiceRunning,
                         hasOverlayPermission = hasOverlayPermission,
                         hasAccessibilityPermission = hasAccessibilityPermission,
                         diagnostic = diagnosticInfo,
                         contentPadding = tabContentPadding,
+                        onToggleService = { turnOn ->
+                            if (turnOn) startOverlayService() else stopOverlayService()
+                        },
                         onRequestOverlayPermission = {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -314,14 +389,9 @@ fun MultitaskMainScreen() {
                 }
             }
 
-            // Floating Bottom Dock navigation (matching PhoneCursor design)
             FloatingBottomDock(
                 selectedIndex = pagerState.currentPage,
-                onSelect = { index ->
-                    scope.launch {
-                        pagerState.animateScrollToPage(index)
-                    }
-                },
+                onSelect = { index -> switchToTab(index) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -355,22 +425,16 @@ private fun FloatingBottomDock(
         ) {
             MAIN_TABS.forEachIndexed { index, tab ->
                 val selected = selectedIndex == index
-                val pillColor by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        Color.Transparent
-                    },
-                    label = "navPillColor"
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    label = "navContentColor"
-                )
+                val pillColor = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    Color.Transparent
+                }
+                val contentColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
 
                 Surface(
                     shape = RoundedCornerShape(24.dp),
