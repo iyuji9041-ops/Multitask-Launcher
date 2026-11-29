@@ -92,7 +92,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
 @Composable
 fun MultitaskMainScreen() {
     val context = LocalContext.current
@@ -226,7 +229,6 @@ fun MultitaskMainScreen() {
         ) {
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 2,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val tabContentPadding = PaddingValues(bottom = 104.dp)

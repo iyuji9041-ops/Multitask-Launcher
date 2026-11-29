@@ -69,6 +69,7 @@ import com.multitask.work.MultitaskTileService
 import com.multitask.work.R
 import com.multitask.work.WindowLaunchHelper
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherTab(
     isServiceRunning: Boolean,
