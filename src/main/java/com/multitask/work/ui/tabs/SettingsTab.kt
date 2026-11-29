@@ -79,6 +79,7 @@ fun SettingsTab(
 
     var showBatteryTips by remember { mutableStateOf(false) }
     var showA11yDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     var isRightEdge by remember { mutableStateOf(LauncherPreferences.isEdgeBarOnRight(context)) }
     var yFraction by remember(isLandscape) {
@@ -302,6 +303,21 @@ fun SettingsTab(
                     }
                 }
             }
+
+            // 4. Privacy & No Data Collection Notice
+            SettingsSectionCard(title = "4. Privacy & Data Policy") {
+                SettingsActionRow(
+                    iconRes = R.drawable.ic_ui_shield,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "Zero Data Collection • 100% Offline",
+                    subtitle = "We do not collect, track, or share any personal data, app list, or screen content. No internet permission is used.",
+                    onClick = { showPrivacyDialog = true }
+                ) {
+                    TextButton(onClick = { showPrivacyDialog = true }) {
+                        Text("Policy")
+                    }
+                }
+            }
         }
     }
 
@@ -385,6 +401,30 @@ fun SettingsTab(
             },
             dismissButton = {
                 TextButton(onClick = { showBatteryTips = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text("Privacy Policy") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "We do not collect, store, track, or share any personal data.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text("• 100% Offline: This app has zero internet permission and cannot transmit any data.")
+                    Text("• Installed Apps List: Used locally on your device only to show apps in your launcher panel.")
+                    Text("• Accessibility Service: Used locally only to trigger Split Screen and detect the foreground app package for window resizing. No screen content or text is ever read.")
+                    Text("• No Ads & No Analytics: Zero third-party trackers or telemetry.")
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showPrivacyDialog = false }) {
+                    Text("OK")
+                }
             }
         )
     }

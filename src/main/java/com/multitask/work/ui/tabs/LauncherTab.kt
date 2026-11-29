@@ -158,7 +158,7 @@ fun LauncherTab(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "100% offline, sleek edge dock, floating window & split screen engine.",
+                            text = "100% offline • Zero data collection • Floating & split-screen engine.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
