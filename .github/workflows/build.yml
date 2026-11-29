@@ -49,7 +49,8 @@ jobs:
           APK_PATH=$(ls build/outputs/apk/release/*.apk | head -n 1)
           echo "Built APK: $APK_PATH"
           ls -lh "$APK_PATH"
-          keytool -printcert -jarfile "$APK_PATH" | grep -E "Owner:|SHA256:"
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
 
       - name: Clean up temporary keystore
         if: always()
