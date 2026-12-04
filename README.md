@@ -11,6 +11,25 @@
 
 ---
 
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center"><b>Launcher Dashboard</b></td>
+    <td align="center"><b>Ready Panel Apps</b></td>
+    <td align="center"><b>Floating Edge Panel</b></td>
+    <td align="center"><b>Multi-Floating Windows</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/launcher-tab.jpg" width="200" alt="Launcher Dashboard"/></td>
+    <td align="center"><img src="screenshots/apps-tab.jpg" width="200" alt="Ready Panel Apps"/></td>
+    <td align="center"><img src="screenshots/floating-edge-panel.jpg" width="200" alt="Floating Edge Panel"/></td>
+    <td align="center"><img src="screenshots/multi-floating-windows.jpg" width="200" alt="Multi-Floating Windows"/></td>
+  </tr>
+</table>
+
+---
+
 ## ✨ Features
 
 - **📱 Sleek Edge Bar Handle (Samsung Edge / Smart Edge Style):**  
