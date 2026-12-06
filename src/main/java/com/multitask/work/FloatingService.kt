@@ -480,6 +480,7 @@ class FloatingService : Service() {
         rootContainer.addView(edgeHandleView)
 
         expandedPanel = createExpandedPanelView()
+        applyThemeToOverlayViews()
         expandedPanel.visibility = View.GONE
         rootContainer.addView(expandedPanel)
 
@@ -718,8 +719,6 @@ class FloatingService : Service() {
 
             modeSegmentContainer = createModeSegmentBar()
             addView(modeSegmentContainer)
-
-            applyThemeToOverlayViews()
         }
     }
 
