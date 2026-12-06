@@ -110,6 +110,7 @@ object WindowLaunchHelper {
      */
     fun detectLandscapeOrientation(context: Context, packageName: String?): Boolean {
         val pkg = packageName ?: return false
+        AppCache.getEntry(pkg)?.let { return it.prefersLandscape }
         return try {
             val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
             val component = launchIntent?.component ?: return false
@@ -191,6 +192,9 @@ object WindowLaunchHelper {
     }
 
     private fun resolveLaunchIntent(context: Context, targetPackage: String): Pair<Intent?, Boolean> {
+        AppCache.getEntry(targetPackage)?.launchComponent?.let { component ->
+            return Pair(Intent.makeMainActivity(component), false)
+        }
         val pm = context.packageManager
         return if (isAppInstalled(context, targetPackage)) {
             Pair(pm.getLaunchIntentForPackage(targetPackage), false)

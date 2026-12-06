@@ -59,7 +59,8 @@ class AppPickerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            val activeTheme = remember { LauncherPreferences.getAppTheme(this) }
+            MyApplicationTheme(appTheme = activeTheme) {
                 AppPickerScreen(onDone = { finish() })
             }
         }
@@ -73,12 +74,12 @@ fun AppPickerScreen(onDone: () -> Unit) {
     var allApps by remember { mutableStateOf(AppCache.getCachedList()) }
     var isLoading by remember { mutableStateOf(allApps.isEmpty()) }
     var searchQuery by remember { mutableStateOf("") }
-    var favorites by remember { mutableStateOf(LauncherPreferences.getFavoriteApps(context).toSet()) }
+    var pinnedApps by remember { mutableStateOf(LauncherPreferences.getPinnedApps(context).toSet()) }
 
     LaunchedEffect(Unit) {
         if (allApps.isEmpty()) {
             allApps = AppCache.ensureLoadedAndAutoInitialized(context)
-            favorites = LauncherPreferences.getFavoriteApps(context).toSet()
+            pinnedApps = LauncherPreferences.getPinnedApps(context).toSet()
             isLoading = false
         }
     }
@@ -160,30 +161,30 @@ fun AppPickerScreen(onDone: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${favorites.size} app(s) pinned to panel",
+                    text = "${pinnedApps.size} app(s) pinned to Quick Launch",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 val allFilteredSelected = filteredApps.isNotEmpty() &&
-                    filteredApps.all { favorites.contains(it.packageName) }
+                    filteredApps.all { pinnedApps.contains(it.packageName) }
 
                 Text(
-                    text = if (allFilteredSelected) "Deselect all" else "Select all",
+                    text = if (allFilteredSelected) "Unpin all" else "Pin all",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            val visiblePackages = filteredApps.map { it.packageName }
-                            if (allFilteredSelected) {
-                                LauncherPreferences.removeAllFavorites(context, visiblePackages)
-                                favorites = favorites - visiblePackages.toSet()
+                            val visiblePackages = filteredApps.map { it.packageName }.toSet()
+                            val nextPins = if (allFilteredSelected) {
+                                pinnedApps - visiblePackages
                             } else {
-                                LauncherPreferences.addAllFavorites(context, visiblePackages)
-                                favorites = favorites + visiblePackages.toSet()
+                                pinnedApps + visiblePackages
                             }
+                            LauncherPreferences.setPinnedApps(context, nextPins.toList())
+                            pinnedApps = nextPins
                         }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
@@ -212,13 +213,13 @@ fun AppPickerScreen(onDone: () -> Unit) {
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(filteredApps, key = { it.packageName }) { app ->
-                        val isChecked = favorites.contains(app.packageName)
+                        val isChecked = pinnedApps.contains(app.packageName)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val nowFavorite = LauncherPreferences.toggleFavorite(context, app.packageName)
-                                    favorites = if (nowFavorite) favorites + app.packageName else favorites - app.packageName
+                                    val nowPinned = LauncherPreferences.togglePinned(context, app.packageName)
+                                    pinnedApps = if (nowPinned) pinnedApps + app.packageName else pinnedApps - app.packageName
                                 }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -252,8 +253,8 @@ fun AppPickerScreen(onDone: () -> Unit) {
                             Checkbox(
                                 checked = isChecked,
                                 onCheckedChange = {
-                                    val nowFavorite = LauncherPreferences.toggleFavorite(context, app.packageName)
-                                    favorites = if (nowFavorite) favorites + app.packageName else favorites - app.packageName
+                                    val nowPinned = LauncherPreferences.togglePinned(context, app.packageName)
+                                    pinnedApps = if (nowPinned) pinnedApps + app.packageName else pinnedApps - app.packageName
                                 },
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = MaterialTheme.colorScheme.primary,
