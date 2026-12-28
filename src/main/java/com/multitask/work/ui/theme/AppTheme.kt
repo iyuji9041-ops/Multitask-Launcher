@@ -8,45 +8,61 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The four curated non-neon design systems matching the Multitask Launcher redesign:
- * - Tonal Bento Dark (Slate + Mint)
- * - Frosted Obsidian Glass (Translucent Slate + Soft Blue)
- * - Soft Daylight Neumorph (Daylight Neutral + Deep Teal)
- * - Monolith Studio (Minimal Noir + Warm Ivory)
+ * Four curated design systems faithfully matching the Multitask Launcher redesign:
+ * - Obsidian Glass (default — glacier blue mist)
+ * - Tonal Bento (slate & sage mint)
+ * - Monolith Studio (noir & warm ivory)
+ * - Soft Daylight (alabaster & teal; key kept as "neumorph" for prefs compatibility)
  */
 enum class AppTheme(
     val key: String,
     val title: String,
     val subtitle: String,
-    val dotColor: Color
+    val dotColor: Color,
+    val swatchCanvas: Color,
+    val swatchCard: Color,
+    val swatchBar: Color
 ) {
-    TONAL_BENTO(
-        key = "bento",
-        title = "Tonal Bento Dark",
-        subtitle = "Slate canvas • Mint accent",
-        dotColor = Color(0xFF78C6B5)
-    ),
     FROSTED_GLASS(
         key = "glass",
-        title = "Frosted Obsidian Glass",
-        subtitle = "Obsidian tint • Soft blue",
-        dotColor = Color(0xFF88B2E8)
+        title = "Obsidian Glass",
+        subtitle = "Glacier blue mist",
+        dotColor = Color(0xFF8BB4F8),
+        swatchCanvas = Color(0xFF090B0E),
+        swatchCard = Color(0x14FFFFFF),
+        swatchBar = Color(0x33FFFFFF)
     ),
-    SOFT_NEUMORPH(
-        key = "neumorph",
-        title = "Soft Daylight Neumorph",
-        subtitle = "Daylight soft • Deep teal",
-        dotColor = Color(0xFF2E6F65)
+    TONAL_BENTO(
+        key = "bento",
+        title = "Tonal Bento",
+        subtitle = "Slate & sage mint",
+        dotColor = Color(0xFF83CDB9),
+        swatchCanvas = Color(0xFF101417),
+        swatchCard = Color(0xFF1F262C),
+        swatchBar = Color(0xFF2E3840)
     ),
     MONOLITH_STUDIO(
         key = "monolith",
         title = "Monolith Studio",
-        subtitle = "Studio noir • Warm ivory",
-        dotColor = Color(0xFFF0EDE6)
+        subtitle = "Noir & warm ivory",
+        dotColor = Color(0xFFEDE8DF),
+        swatchCanvas = Color(0xFF070707),
+        swatchCard = Color(0xFF1C1C1E),
+        swatchBar = Color(0xFF2D2D30)
+    ),
+    SOFT_NEUMORPH(
+        key = "neumorph",
+        title = "Soft Daylight",
+        subtitle = "Alabaster & teal",
+        dotColor = Color(0xFF1B6E68),
+        swatchCanvas = Color(0xFFEFF1F5),
+        swatchCard = Color(0xFFFFFFFF),
+        swatchBar = Color(0xFFDCE2EA)
     );
 
     companion object {
         fun fromKey(key: String?): AppTheme {
+            if (key == "daylight") return SOFT_NEUMORPH
             return entries.firstOrNull { it.key == key } ?: FROSTED_GLASS
         }
     }
@@ -58,8 +74,10 @@ data class BentoThemeTokens(
     val isLight: Boolean,
     val hasAmbientGlow: Boolean,
     val canvas: Color,
+    val topBarBg: Color,
     val card: Color,
     val cardElevated: Color,
+    val cardPressed: Color,
     val inset: Color,
     val borderHairline: Color,
     val borderStrong: Color,
@@ -71,10 +89,13 @@ data class BentoThemeTokens(
     val accentSoft: Color,
     val accentSecondary: Color,
     val dockBg: Color,
+    val dockPill: Color,
     val overlayPanelSolid: Color,
     val overlayScrimCard: Color,
     val dangerBg: Color,
     val dangerText: Color,
+    val warningBg: Color,
+    val warningText: Color,
     val cardRadius: Dp,
     val innerRadius: Dp,
     val cardShadow: Dp
@@ -90,60 +111,105 @@ data class BentoThemeTokens(
     val accentPrimaryInkArgb: Int get() = accentPrimaryInk.toArgb()
     val accentSoftArgb: Int get() = accentSoft.toArgb()
     val accentSecondaryArgb: Int get() = accentSecondary.toArgb()
+    val cardElevatedArgb: Int get() = cardElevated.toArgb()
+    val warningBgArgb: Int get() = warningBg.toArgb()
+    val warningTextArgb: Int get() = warningText.toArgb()
 }
 
 fun tokensFor(theme: AppTheme): BentoThemeTokens = when (theme) {
-    AppTheme.TONAL_BENTO -> BentoThemeTokens(
-        theme = theme,
-        isLight = false,
-        hasAmbientGlow = false,
-        canvas = Color(0xFF101216),
-        card = Color(0xFF191C22),
-        cardElevated = Color(0xFF21252E),
-        inset = Color(0xFF13151A),
-        borderHairline = Color(0xFF262A33),
-        borderStrong = Color(0xFF353B47),
-        textPrimary = Color(0xFFF2F4F8),
-        textSecondary = Color(0xFF98A1B2),
-        textMuted = Color(0xFF656E80),
-        accentPrimary = Color(0xFF78C6B5),
-        accentPrimaryInk = Color(0xFF0B1916),
-        accentSoft = Color(0x2478C6B5),
-        accentSecondary = Color(0xFFD6C2A3),
-        dockBg = Color(0xEB181B22),
-        overlayPanelSolid = Color(0xF5191C22),
-        overlayScrimCard = Color(0xFF13151A),
-        dangerBg = Color(0x33D66E6E),
-        dangerText = Color(0xFFE88888),
-        cardRadius = 20.dp,
-        innerRadius = 14.dp,
-        cardShadow = 2.dp
-    )
-
     AppTheme.FROSTED_GLASS -> BentoThemeTokens(
         theme = theme,
         isLight = false,
         hasAmbientGlow = true,
-        canvas = Color(0xFF0D1119),
-        card = Color(0xB8181E2A),
-        cardElevated = Color(0xD9222A3A),
-        inset = Color(0xA60E121A),
-        borderHairline = Color(0x1CFFFFFF),
-        borderStrong = Color(0x33FFFFFF),
-        textPrimary = Color(0xFFF4F7FC),
-        textSecondary = Color(0xFFA4B0C6),
-        textMuted = Color(0xFF6C7890),
-        accentPrimary = Color(0xFF88B2E8),
-        accentPrimaryInk = Color(0xFF0C1524),
-        accentSoft = Color(0x2988B2E8),
-        accentSecondary = Color(0xFFB8C4D9),
-        dockBg = Color(0xDB161C28),
-        overlayPanelSolid = Color(0xEB181E2A),
-        overlayScrimCard = Color(0xD90E121A),
-        dangerBg = Color(0x33D66E6E),
-        dangerText = Color(0xFFE88888),
-        cardRadius = 22.dp,
-        innerRadius = 14.dp,
+        canvas = Color(0xFF090B0E),
+        topBarBg = Color(0xCC090B0E),
+        card = Color(0x0CFFFFFF),          // rgba(255,255,255,0.045)
+        cardElevated = Color(0x13FFFFFF),  // rgba(255,255,255,0.075)
+        cardPressed = Color(0x1CFFFFFF),   // rgba(255,255,255,0.11)
+        inset = Color(0x47000000),         // rgba(0,0,0,0.28)
+        borderHairline = Color(0x13FFFFFF),// rgba(255,255,255,0.075)
+        borderStrong = Color(0x21FFFFFF),  // rgba(255,255,255,0.13)
+        textPrimary = Color(0xFFF2F4F7),
+        textSecondary = Color(0xFF8A94A3),
+        textMuted = Color(0xFF626C7A),
+        accentPrimary = Color(0xFF8BB4F8),
+        accentPrimaryInk = Color(0xFF0B1220),
+        accentSoft = Color(0x248BB4F8),
+        accentSecondary = Color(0xFFB8C7DE),
+        dockBg = Color(0xC712161C),        // rgba(18,22,28,0.78)
+        dockPill = Color(0x1CFFFFFF),      // rgba(255,255,255,0.11)
+        overlayPanelSolid = Color(0xE80E1218),
+        overlayScrimCard = Color(0x17FFFFFF),
+        dangerBg = Color(0x24F87171),
+        dangerText = Color(0xFFF87171),
+        warningBg = Color(0x24FBBF24),
+        warningText = Color(0xFFFBBF24),
+        cardRadius = 24.dp,
+        innerRadius = 16.dp,
+        cardShadow = 0.dp
+    )
+
+    AppTheme.TONAL_BENTO -> BentoThemeTokens(
+        theme = theme,
+        isLight = false,
+        hasAmbientGlow = false,
+        canvas = Color(0xFF101417),
+        topBarBg = Color(0xD1101417),
+        card = Color(0xFF181E23),
+        cardElevated = Color(0xFF20272E),
+        cardPressed = Color(0xFF262F37),
+        inset = Color(0xFF0C1013),
+        borderHairline = Color(0x0EFFFFFF),
+        borderStrong = Color(0x1CFFFFFF),
+        textPrimary = Color(0xFFECF1EF),
+        textSecondary = Color(0xFF8B9A96),
+        textMuted = Color(0xFF606F6B),
+        accentPrimary = Color(0xFF83CDB9),
+        accentPrimaryInk = Color(0xFF0C1C18),
+        accentSoft = Color(0x2483CDB9),
+        accentSecondary = Color(0xFFD6C2A3),
+        dockBg = Color(0xE6181E23),
+        dockPill = Color(0xFF28323B),
+        overlayPanelSolid = Color(0xF214191D),
+        overlayScrimCard = Color(0xFF1C2328),
+        dangerBg = Color(0x24F87171),
+        dangerText = Color(0xFFF87171),
+        warningBg = Color(0x24FBBF24),
+        warningText = Color(0xFFFBBF24),
+        cardRadius = 24.dp,
+        innerRadius = 16.dp,
+        cardShadow = 0.dp
+    )
+
+    AppTheme.MONOLITH_STUDIO -> BentoThemeTokens(
+        theme = theme,
+        isLight = false,
+        hasAmbientGlow = false,
+        canvas = Color(0xFF070707),
+        topBarBg = Color(0xD1070707),
+        card = Color(0xFF131314),
+        cardElevated = Color(0xFF1C1C1E),
+        cardPressed = Color(0xFF252528),
+        inset = Color(0xFF000000),
+        borderHairline = Color(0x11FFFFFF),
+        borderStrong = Color(0x24FFFFFF),
+        textPrimary = Color(0xFFEDE8DF),
+        textSecondary = Color(0xFF8E8A82),
+        textMuted = Color(0xFF63605A),
+        accentPrimary = Color(0xFFEDE8DF),
+        accentPrimaryInk = Color(0xFF0B0B0B),
+        accentSoft = Color(0x24EDE8DF),
+        accentSecondary = Color(0xFFC5B9A5),
+        dockBg = Color(0xE0131314),
+        dockPill = Color(0xFF28282B),
+        overlayPanelSolid = Color(0xF20F0F10),
+        overlayScrimCard = Color(0xFF19191B),
+        dangerBg = Color(0x24F87171),
+        dangerText = Color(0xFFF87171),
+        warningBg = Color(0x24FBBF24),
+        warningText = Color(0xFFFBBF24),
+        cardRadius = 24.dp,
+        innerRadius = 16.dp,
         cardShadow = 0.dp
     )
 
@@ -151,54 +217,32 @@ fun tokensFor(theme: AppTheme): BentoThemeTokens = when (theme) {
         theme = theme,
         isLight = true,
         hasAmbientGlow = false,
-        canvas = Color(0xFFE9EDF2),
-        card = Color(0xFFEFF2F6),
-        cardElevated = Color(0xFFF6F8FB),
-        inset = Color(0xFFE0E5EC),
-        borderHairline = Color(0xFFD2DAE5),
-        borderStrong = Color(0xFFBCC7D6),
-        textPrimary = Color(0xFF1A1E24),
-        textSecondary = Color(0xFF535D6E),
-        textMuted = Color(0xFF707C8E),
-        accentPrimary = Color(0xFF2E6F65),
-        accentPrimaryInk = Color(0xFFF5F9F8),
-        accentSoft = Color(0x212E6F65),
-        accentSecondary = Color(0xFF7C6548),
-        dockBg = Color(0xF2EFF2F6),
-        overlayPanelSolid = Color(0xF5EFF2F6),
-        overlayScrimCard = Color(0xFFE0E5EC),
-        dangerBg = Color(0x26C44545),
-        dangerText = Color(0xFFB33232),
-        cardRadius = 22.dp,
-        innerRadius = 14.dp,
-        cardShadow = 4.dp
-    )
-
-    AppTheme.MONOLITH_STUDIO -> BentoThemeTokens(
-        theme = theme,
-        isLight = false,
-        hasAmbientGlow = false,
-        canvas = Color(0xFF0C0C0D),
-        card = Color(0xFF141416),
-        cardElevated = Color(0xFF1D1D20),
-        inset = Color(0xFF0E0E10),
-        borderHairline = Color(0xFF242428),
-        borderStrong = Color(0xFF3A3A40),
-        textPrimary = Color(0xFFF4F2ED),
-        textSecondary = Color(0xFF9A9892),
-        textMuted = Color(0xFF6A6862),
-        accentPrimary = Color(0xFFF0EDE6),
-        accentPrimaryInk = Color(0xFF0C0C0D),
-        accentSoft = Color(0x1FF0EDE6),
-        accentSecondary = Color(0xFFC5B9A5),
-        dockBg = Color(0xF5141416),
-        overlayPanelSolid = Color(0xF5141416),
-        overlayScrimCard = Color(0xFF0E0E10),
-        dangerBg = Color(0x33D66E6E),
-        dangerText = Color(0xFFE88888),
-        cardRadius = 14.dp,
-        innerRadius = 10.dp,
-        cardShadow = 0.dp
+        canvas = Color(0xFFEFF1F5),
+        topBarBg = Color(0xCCEFF1F5),
+        card = Color(0xFFFFFFFF),
+        cardElevated = Color(0xFFF7F8FA),
+        cardPressed = Color(0xFFEBEEF3),
+        inset = Color(0xFFE4E8EE),
+        borderHairline = Color(0x10161C24),
+        borderStrong = Color(0x1F161C24),
+        textPrimary = Color(0xFF161C24),
+        textSecondary = Color(0xFF5A6574),
+        textMuted = Color(0xFF8490A0),
+        accentPrimary = Color(0xFF1B6E68),
+        accentPrimaryInk = Color(0xFFFFFFFF),
+        accentSoft = Color(0x1C1B6E68),
+        accentSecondary = Color(0xFF4F5A69),
+        dockBg = Color(0xDBFFFFFF),
+        dockPill = Color(0xFFE8ECEF),
+        overlayPanelSolid = Color(0xF5FFFFFF),
+        overlayScrimCard = Color(0xFFF2F4F8),
+        dangerBg = Color(0x1ADC2626),
+        dangerText = Color(0xFFDC2626),
+        warningBg = Color(0x1CD97706),
+        warningText = Color(0xFFB45309),
+        cardRadius = 24.dp,
+        innerRadius = 16.dp,
+        cardShadow = 2.dp
     )
 }
 

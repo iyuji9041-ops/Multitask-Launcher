@@ -88,18 +88,23 @@ class MultitaskAccessibilityService : AccessibilityService() {
          * (matching Smart Edge's PanelAccessibilityService.triggerSplitScreen).
          */
         fun triggerSplitScreen(context: Context, targetPackage: String): Boolean {
+            if (!WindowLaunchHelper.isValidPackageName(targetPackage)) return false
             val service = instance
             if (service != null) {
                 service.performSplitScreenLaunch(targetPackage)
                 return true
             }
             if (!isEnabledInSystemSettings(context)) return false
-            val intent = Intent(context, MultitaskAccessibilityService::class.java).apply {
-                action = ACTION_SPLIT_SCREEN
-                putExtra(EXTRA_PKG, targetPackage)
+            return try {
+                val intent = Intent(context, MultitaskAccessibilityService::class.java).apply {
+                    action = ACTION_SPLIT_SCREEN
+                    putExtra(EXTRA_PKG, targetPackage)
+                }
+                context.startService(intent)
+                true
+            } catch (_: Exception) {
+                false
             }
-            context.startService(intent)
-            return true
         }
     }
 
@@ -119,7 +124,7 @@ class MultitaskAccessibilityService : AccessibilityService() {
             }
             ACTION_SPLIT_SCREEN -> {
                 val pkg = intent.getStringExtra(EXTRA_PKG)
-                if (!pkg.isNullOrBlank()) {
+                if (pkg != null && WindowLaunchHelper.isValidPackageName(pkg)) {
                     performSplitScreenLaunch(pkg)
                 }
             }
@@ -136,6 +141,8 @@ class MultitaskAccessibilityService : AccessibilityService() {
      *   second app from this AccessibilityService context (exempt from Android 14+ BAL blocks).
      */
     fun performSplitScreenLaunch(targetPackage: String) {
+        if (!WindowLaunchHelper.isValidPackageName(targetPackage)) return
+        if (targetPackage == packageName) return
         if (isVivoDevice()) {
             WindowLaunchHelper.launchSplitScreenTarget(this, targetPackage)
             return
@@ -145,7 +152,9 @@ class MultitaskAccessibilityService : AccessibilityService() {
         val toggled = performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
         val delayMs = if (toggled) 1000L else 500L
         mainHandler.postDelayed({
-            WindowLaunchHelper.launchSplitScreenTarget(this, targetPackage)
+            if (isRunning && instance === this) {
+                WindowLaunchHelper.launchSplitScreenTarget(this, targetPackage)
+            }
         }, delayMs)
     }
 
@@ -167,6 +176,7 @@ class MultitaskAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacksAndMessages(null)
         if (instance === this) {
             instance = null
         }
@@ -174,6 +184,7 @@ class MultitaskAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        mainHandler.removeCallbacksAndMessages(null)
         if (instance === this) {
             instance = null
         }

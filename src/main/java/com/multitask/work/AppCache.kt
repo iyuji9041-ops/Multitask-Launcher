@@ -61,7 +61,12 @@ object AppCache {
     @Volatile
     private var cachedList: List<CachedAppEntry> = emptyList()
 
+    @Volatile
+    private var isFullyLoaded: Boolean = false
+
     fun getCachedList(): List<CachedAppEntry> = cachedList
+
+    fun isComplete(): Boolean = isFullyLoaded
 
     fun getEntry(packageName: String): CachedAppEntry? = entryByPackage[packageName]
 
@@ -119,13 +124,16 @@ object AppCache {
         context: Context,
         forceRefresh: Boolean = false
     ): List<CachedAppEntry> = withContext(Dispatchers.IO) {
-        if (!forceRefresh && cachedList.isNotEmpty()) {
+        if (!forceRefresh && isFullyLoaded && cachedList.isNotEmpty()) {
             return@withContext cachedList
         }
 
         loadMutex.withLock {
-            if (!forceRefresh && cachedList.isNotEmpty()) {
+            if (!forceRefresh && isFullyLoaded && cachedList.isNotEmpty()) {
                 return@withLock cachedList
+            }
+            if (forceRefresh) {
+                isFullyLoaded = false
             }
 
             val appContext = context.applicationContext
@@ -164,6 +172,7 @@ object AppCache {
                 .sortedBy { it.label.lowercase() }
 
             cachedList = allEntries
+            isFullyLoaded = true
             notifyUpdated(allEntries)
             allEntries
         }

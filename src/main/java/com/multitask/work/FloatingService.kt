@@ -32,6 +32,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.DisplayMetrics
 import android.util.TypedValue
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -114,6 +115,8 @@ class FloatingService : Service() {
     private lateinit var segFloatingBtn: TextView
     private lateinit var segFullscreenBtn: TextView
     private lateinit var segSplitBtn: TextView
+    private lateinit var flipSideBtn: TextView
+    private lateinit var hideHandleBtn: TextView
 
     private lateinit var layoutParams: WindowManager.LayoutParams
     private lateinit var displayManager: DisplayManager
@@ -137,6 +140,7 @@ class FloatingService : Service() {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
             mainHandler.post {
                 onScreenDimensionsOrRotationChanged(orientationActuallyChanged = false)
             }
@@ -280,6 +284,7 @@ class FloatingService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         if (::displayManager.isInitialized) {
             displayManager.unregisterDisplayListener(displayListener)
@@ -495,8 +500,13 @@ class FloatingService : Service() {
             }
         }
 
-        windowManager.addView(rootContainer, layoutParams)
-        applySystemGestureExclusion()
+        try {
+            windowManager.addView(rootContainer, layoutParams)
+            applySystemGestureExclusion()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Unable to show floating edge handle", Toast.LENGTH_SHORT).show()
+            stopSelf()
+        }
     }
 
     private fun applySystemGestureExclusion() {
@@ -511,7 +521,7 @@ class FloatingService : Service() {
     }
 
     /**
-     * Preserves the compact, slim Floating Edge Handle pill exactly as currently designed.
+     * Preserves the compact, slim Floating Edge Handle pill styled with active theme tokens.
      */
     private fun createEdgeHandleView(): FrameLayout {
         val handleW = dpToPx(14)
@@ -537,14 +547,15 @@ class FloatingService : Service() {
 
     private fun buildHandleDrawable(): GradientDrawable {
         val r = dpToPx(7).toFloat()
+        val t = activeThemeTokens
         return GradientDrawable().apply {
             if (isOnRight) {
                 cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
             } else {
                 cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
             }
-            setColor(Color.parseColor("#F20B0D11"))
-            setStroke(dpToPx(1), Color.parseColor("#807BE8DF"))
+            setColor(t.overlayPanelArgb)
+            setStroke(dpToPx(1), t.borderStrongArgb)
         }
     }
 
@@ -661,6 +672,22 @@ class FloatingService : Service() {
                     }
                     false
                 }
+                setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH) {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        imm.hideSoftInputFromWindow(windowToken, 0)
+                        clearFocus()
+                        setPanelFocusable(false)
+                        if (rootContainer.isAttachedToWindow) {
+                            try {
+                                windowManager.updateViewLayout(rootContainer, layoutParams)
+                            } catch (_: Exception) {}
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
             searchContainer.addView(searchBox)
             addView(searchContainer)
@@ -670,9 +697,12 @@ class FloatingService : Service() {
                 onAppClick = { pkg -> launchTargetApp(pkg) },
                 onAddAppClick = {
                     collapsePanelImmediate()
-                    startActivity(Intent(this@FloatingService, AppPickerActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
+                    WindowLaunchHelper.safeStartActivity(
+                        this@FloatingService,
+                        Intent(this@FloatingService, AppPickerActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
                 }
             )
             appsRecyclerView = RecyclerView(this@FloatingService).apply {
@@ -684,7 +714,7 @@ class FloatingService : Service() {
                 setHasFixedSize(false)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    dpToPx(236)
+                    dpToPx(220)
                 )
             }
             addView(appsRecyclerView)
@@ -719,6 +749,52 @@ class FloatingService : Service() {
 
             modeSegmentContainer = createModeSegmentBar()
             addView(modeSegmentContainer)
+
+            // Quick utility row matching redesign HTML (Flip Side & Hide)
+            val quickActionsRow = LinearLayout(this@FloatingService).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dpToPx(8) }
+            }
+            flipSideBtn = TextView(this@FloatingService).apply {
+                text = "Flip Side"
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dpToPx(6)
+                }
+                setOnClickListener {
+                    isOnRight = !isOnRight
+                    LauncherPreferences.setEdgeBarOnRight(this@FloatingService, isOnRight)
+                    if (::edgeHandleView.isInitialized) {
+                        edgeHandleView.background = buildHandleDrawable()
+                    }
+                    if (isExpanded) {
+                        applyExpandedPanelLayout()
+                    } else {
+                        dockHandleToEdge()
+                    }
+                }
+            }
+            hideHandleBtn = TextView(this@FloatingService).apply {
+                text = "Hide"
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    Toast.makeText(this@FloatingService, "Edge Handle hidden", Toast.LENGTH_SHORT).show()
+                    stopSelf()
+                }
+            }
+            quickActionsRow.addView(flipSideBtn)
+            quickActionsRow.addView(hideHandleBtn)
+            addView(quickActionsRow)
         }
     }
 
@@ -850,6 +926,34 @@ class FloatingService : Service() {
             setStroke(dpToPx(1), t.borderHairlineArgb)
         }
 
+        if (::edgeHandleView.isInitialized) {
+            edgeHandleView.background = buildHandleDrawable()
+        }
+        if (::flipSideBtn.isInitialized) {
+            flipSideBtn.background = RippleDrawable(
+                ColorStateList.valueOf(t.accentSoftArgb),
+                GradientDrawable().apply {
+                    cornerRadius = dpToPxFloat(12f)
+                    setColor(t.overlayInsetArgb)
+                    setStroke(dpToPx(1), t.borderHairlineArgb)
+                },
+                null
+            )
+            flipSideBtn.setTextColor(t.textPrimaryArgb)
+        }
+        if (::hideHandleBtn.isInitialized) {
+            hideHandleBtn.background = RippleDrawable(
+                ColorStateList.valueOf(t.accentSoftArgb),
+                GradientDrawable().apply {
+                    cornerRadius = dpToPxFloat(12f)
+                    setColor(t.overlayInsetArgb)
+                    setStroke(dpToPx(1), t.borderHairlineArgb)
+                },
+                null
+            )
+            hideHandleBtn.setTextColor(t.textSecondaryArgb)
+        }
+
         if (::currentAppSection.isInitialized) {
             updateCurrentAppCardContent(currentAppSection)
         }
@@ -939,9 +1043,15 @@ class FloatingService : Service() {
                 setPadding(dpToPx(8), dpToPx(2), dpToPx(4), dpToPx(2))
                 setOnClickListener {
                     collapsePanelImmediate()
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
+                    WindowLaunchHelper.safeStartActivity(
+                        this@FloatingService,
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        fallbackIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
                 }
             })
             container.addView(row)
@@ -1013,7 +1123,13 @@ class FloatingService : Service() {
 
     private fun rebuildPanelListFromCache() {
         val entries = AppCache.getCachedList()
-        if (entries.isEmpty()) return
+        if (entries.isEmpty()) {
+            allPanelItems = emptyList()
+            if (::panelAppsAdapter.isInitialized) {
+                panelAppsAdapter.submit(emptyList())
+            }
+            return
+        }
 
         val pinnedOrder = LauncherPreferences.getPinnedApps(this)
         val pinnedSet = pinnedOrder.toHashSet()
@@ -1035,7 +1151,7 @@ class FloatingService : Service() {
 
     private fun refreshAppsListAsync() {
         if (!::panelAppsAdapter.isInitialized) return
-        if (AppCache.getCachedList().isNotEmpty()) {
+        if (AppCache.isComplete() && AppCache.getCachedList().isNotEmpty()) {
             rebuildPanelListFromCache()
             return
         }
@@ -1061,10 +1177,11 @@ class FloatingService : Service() {
     }
 
     private fun getModeColor(): Int {
+        val t = activeThemeTokens
         return when (activeLaunchMode) {
-            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> Color.parseColor("#7BE8DF")
-            WindowLaunchHelper.LaunchMode.FULLSCREEN -> Color.parseColor("#AEC6FF")
-            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> Color.parseColor("#A7C6C4")
+            WindowLaunchHelper.LaunchMode.FLOATING_FREEFORM -> t.accentPrimaryArgb
+            WindowLaunchHelper.LaunchMode.FULLSCREEN -> t.accentSecondaryArgb
+            WindowLaunchHelper.LaunchMode.SPLIT_SCREEN -> t.accentPrimaryArgb
         }
     }
 
@@ -1213,7 +1330,9 @@ class FloatingService : Service() {
                             edgeHandleView.background = buildHandleDrawable()
                         }
                         if (rootContainer.isAttachedToWindow) {
-                            windowManager.updateViewLayout(rootContainer, layoutParams)
+                            try {
+                                windowManager.updateViewLayout(rootContainer, layoutParams)
+                            } catch (_: Exception) {}
                         }
                     }
                     true
@@ -1280,7 +1399,7 @@ class FloatingService : Service() {
                 override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
                     val o = oldItems[oldPos] as PanelRowItem.App
                     val n = newItems[newPos] as PanelRowItem.App
-                    return o.label == n.label && o.isPinned == n.isPinned
+                    return o.label == n.label && o.isPinned == n.isPinned && o.icon === n.icon
                 }
             }, false)
             items = newItems
@@ -1379,7 +1498,9 @@ class FloatingService : Service() {
                 setColor(t.accentSoftArgb)
             }
 
-            holder.iconView.setImageDrawable(item.icon)
+            holder.iconView.setImageDrawable(
+                item.icon.constantState?.newDrawable()?.mutate() ?: item.icon
+            )
             val p = dpToPx(2)
             holder.iconView.setPadding(p, p, p, p)
 

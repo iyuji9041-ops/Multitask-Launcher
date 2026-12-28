@@ -191,9 +191,53 @@ object WindowLaunchHelper {
         }
     }
 
-    private fun resolveLaunchIntent(context: Context, targetPackage: String): Pair<Intent?, Boolean> {
-        AppCache.getEntry(targetPackage)?.launchComponent?.let { component ->
-            return Pair(Intent.makeMainActivity(component), false)
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+
+    fun isValidPackageName(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank() || packageName.length > 255) return false
+        return PACKAGE_NAME_REGEX.matches(packageName)
+    }
+
+    /**
+     * Safely opens a system Settings or external Activity without crashing on OEM ROMs
+     * where an action may be unavailable or disabled.
+     */
+    fun safeStartActivity(context: Context, intent: Intent, fallbackIntent: Intent? = null): Boolean {
+        return try {
+            if (intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 && context !is android.app.Activity) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start intent ${intent.action}", e)
+            if (fallbackIntent != null) {
+                try {
+                    if (fallbackIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 && context !is android.app.Activity) {
+                        fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallbackIntent)
+                    true
+                } catch (e2: Exception) {
+                    Log.w(TAG, "Fallback intent also failed", e2)
+                    false
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun resolveLaunchIntent(
+        context: Context,
+        targetPackage: String,
+        bypassCache: Boolean = false
+    ): Pair<Intent?, Boolean> {
+        if (!isValidPackageName(targetPackage)) return Pair(null, false)
+        if (!bypassCache) {
+            AppCache.getEntry(targetPackage)?.launchComponent?.let { component ->
+                return Pair(Intent.makeMainActivity(component), false)
+            }
         }
         val pm = context.packageManager
         return if (isAppInstalled(context, targetPackage)) {
@@ -214,8 +258,9 @@ object WindowLaunchHelper {
                     Pair(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)), true)
                 }
             } else {
+                val encodedPkg = Uri.encode(targetPackage)
                 Pair(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$targetPackage")),
+                    Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$encodedPkg")),
                     true
                 )
             }
@@ -273,15 +318,19 @@ object WindowLaunchHelper {
                 else "Launched $label in ${mode.label}"
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch $targetPackage with options, retrying plain", e)
+            Log.e(TAG, "Failed to launch $targetPackage with options, retrying fresh intent", e)
+            val (retryIntent, retryFallback) = resolveLaunchIntent(context, targetPackage, bypassCache = true)
+            if (retryIntent != null) {
+                retryIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             try {
-                context.startActivity(launchIntent)
+                context.startActivity(retryIntent ?: launchIntent)
                 LaunchResult(
                     success = true,
                     packageName = targetPackage,
                     mode = mode,
                     bounds = bounds,
-                    isFallbackToWeb = isFallback,
+                    isFallbackToWeb = retryFallback,
                     message = "Launched ${AppCache.getLabel(context, targetPackage)}"
                 )
             } catch (e2: Exception) {
@@ -291,7 +340,7 @@ object WindowLaunchHelper {
                     mode = mode,
                     bounds = bounds,
                     isFallbackToWeb = isFallback,
-                    message = "Error launching: ${e2.localizedMessage ?: e2.message}"
+                    message = "Unable to launch app"
                 )
             }
         }
@@ -387,8 +436,16 @@ object WindowLaunchHelper {
             Log.i(TAG, "Split-screen launched $targetPackage with bounds=$bounds")
         } catch (e: Exception) {
             Log.e(TAG, "Split-screen launch with options failed for $targetPackage", e)
+            val (retryIntent, _) = resolveLaunchIntent(context, targetPackage, bypassCache = true)
+            if (retryIntent != null) {
+                retryIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                )
+            }
             try {
-                context.startActivity(launchIntent)
+                context.startActivity(retryIntent ?: launchIntent)
             } catch (e2: Exception) {
                 Log.e(TAG, "Split-screen fallback launch also failed for $targetPackage", e2)
             }

@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +77,17 @@ fun AppPickerScreen(onDone: () -> Unit) {
     var searchQuery by remember { mutableStateOf("") }
     var pinnedApps by remember { mutableStateOf(LauncherPreferences.getPinnedApps(context).toSet()) }
 
+    DisposableEffect(Unit) {
+        val listener: (List<CachedAppEntry>) -> Unit = { updated ->
+            allApps = updated
+            if (updated.isNotEmpty()) isLoading = false
+        }
+        AppCache.addUpdateListener(listener)
+        onDispose { AppCache.removeUpdateListener(listener) }
+    }
+
     LaunchedEffect(Unit) {
-        if (allApps.isEmpty()) {
+        if (!AppCache.isComplete() || allApps.isEmpty()) {
             allApps = AppCache.ensureLoadedAndAutoInitialized(context)
             pinnedApps = LauncherPreferences.getPinnedApps(context).toSet()
             isLoading = false

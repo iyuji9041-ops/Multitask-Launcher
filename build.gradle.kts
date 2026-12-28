@@ -24,8 +24,8 @@ android {
         applicationId = "com.multitask.work"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     androidResources {
@@ -36,11 +36,22 @@ android {
         create("release") {
             val keyPath = keystoreProps.getProperty("storeFile") ?: "release.keystore"
             val targetKey = file(keyPath)
-            if (targetKey.exists()) {
+            val resolvedStorePassword = keystoreProps.getProperty("storePassword")
+                ?: System.getenv("KEYSTORE_PASSWORD")
+            val resolvedKeyAlias = keystoreProps.getProperty("keyAlias")
+                ?: System.getenv("KEY_ALIAS")
+            val resolvedKeyPassword = keystoreProps.getProperty("keyPassword")
+                ?: System.getenv("KEY_PASSWORD")
+            if (
+                targetKey.exists() &&
+                !resolvedStorePassword.isNullOrBlank() &&
+                !resolvedKeyAlias.isNullOrBlank() &&
+                !resolvedKeyPassword.isNullOrBlank()
+            ) {
                 storeFile = targetKey
-                storePassword = keystoreProps.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD") ?: "zaswix51x"
-                keyAlias = keystoreProps.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS") ?: "multitask"
-                keyPassword = keystoreProps.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD") ?: "zaswix51x"
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
             }
         }
     }

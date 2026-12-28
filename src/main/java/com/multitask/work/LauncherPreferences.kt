@@ -105,9 +105,11 @@ object LauncherPreferences {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private val prefsLock = Any()
+
     // ----- Ready / Panel Apps (all launchable apps on device) -----
 
-    fun getFavoriteApps(context: Context): List<String> {
+    fun getFavoriteApps(context: Context): List<String> = synchronized(prefsLock) {
         val cached = inMemoryFavorites
         if (cached != null) return cached.toList()
 
@@ -118,105 +120,157 @@ object LauncherPreferences {
             raw.split(DELIMITER).filter { it.isNotBlank() }.toMutableList()
         }
         inMemoryFavorites = list
-        return list.toList()
+        list.toList()
     }
 
     fun isFavorite(context: Context, packageName: String): Boolean =
         getFavoriteApps(context).contains(packageName)
 
     fun addFavorite(context: Context, packageName: String) {
-        val current = getFavoriteApps(context).toMutableList()
-        if (!current.contains(packageName)) {
-            current.add(packageName)
-            saveFavorites(context, current)
+        val changed = synchronized(prefsLock) {
+            val current = getFavoriteAppsLocked(context)
+            if (!current.contains(packageName)) {
+                current.add(packageName)
+                saveFavoritesLocked(context, current)
+                true
+            } else {
+                false
+            }
         }
+        if (changed) notifyChanged()
     }
 
     fun removeFavorite(context: Context, packageName: String) {
-        val current = getFavoriteApps(context).toMutableList()
-        if (current.remove(packageName)) {
-            saveFavorites(context, current)
+        val changed = synchronized(prefsLock) {
+            val current = getFavoriteAppsLocked(context)
+            val removedFav = current.remove(packageName)
+            if (removedFav) saveFavoritesLocked(context, current)
+            val pinned = getPinnedAppsLocked(context)
+            val removedPin = pinned.remove(packageName)
+            if (removedPin) savePinnedLocked(context, pinned)
+            removedFav || removedPin
         }
+        if (changed) notifyChanged()
     }
 
     fun toggleFavorite(context: Context, packageName: String): Boolean {
-        return if (isFavorite(context, packageName)) {
-            removeFavorite(context, packageName)
-            false
-        } else {
-            addFavorite(context, packageName)
-            true
+        val result = synchronized(prefsLock) {
+            val current = getFavoriteAppsLocked(context)
+            val added = if (current.contains(packageName)) {
+                current.remove(packageName)
+                false
+            } else {
+                current.add(packageName)
+                true
+            }
+            saveFavoritesLocked(context, current)
+            added
         }
+        notifyChanged()
+        return result
     }
 
     fun addAllFavorites(context: Context, packageNames: List<String>) {
-        val current = getFavoriteApps(context).toMutableList()
-        val set = current.toHashSet()
-        var changed = false
-        for (pkg in packageNames) {
-            if (set.add(pkg)) {
-                current.add(pkg)
-                changed = true
+        val changed = synchronized(prefsLock) {
+            val current = getFavoriteAppsLocked(context)
+            val set = current.toHashSet()
+            var didChange = false
+            for (pkg in packageNames) {
+                if (set.add(pkg)) {
+                    current.add(pkg)
+                    didChange = true
+                }
             }
+            if (didChange) saveFavoritesLocked(context, current)
+            didChange
         }
-        if (changed) saveFavorites(context, current)
+        if (changed) notifyChanged()
     }
 
     fun removeAllFavorites(context: Context, packageNames: List<String>) {
-        val current = getFavoriteApps(context).toMutableList()
-        if (current.removeAll(packageNames.toSet())) {
-            saveFavorites(context, current)
+        val changed = synchronized(prefsLock) {
+            val current = getFavoriteAppsLocked(context)
+            val pkgSet = packageNames.toSet()
+            val didChange = current.removeAll(pkgSet)
+            if (didChange) saveFavoritesLocked(context, current)
+            didChange
         }
+        if (changed) notifyChanged()
     }
 
-    private fun saveFavorites(context: Context, list: List<String>) {
-        inMemoryFavorites = list.toMutableList()
+    private fun getFavoriteAppsLocked(context: Context): MutableList<String> {
+        val cached = inMemoryFavorites
+        if (cached != null) return cached
+        val raw = prefs(context).getString(KEY_FAVORITE_APPS, "") ?: ""
+        return (if (raw.isBlank()) mutableListOf() else raw.split(DELIMITER).filter { it.isNotBlank() }.toMutableList())
+            .also { inMemoryFavorites = it }
+    }
+
+    private fun saveFavoritesLocked(context: Context, list: MutableList<String>) {
+        inMemoryFavorites = list
         prefs(context).edit().putString(KEY_FAVORITE_APPS, list.joinToString(DELIMITER)).apply()
-        notifyChanged()
     }
 
     // ----- Pinned Quick Launch & Top-of-Panel Apps -----
 
-    fun getPinnedApps(context: Context): List<String> {
-        val cached = inMemoryPinned
-        if (cached != null) return cached.toList()
+    fun getPinnedApps(context: Context): List<String> = synchronized(prefsLock) {
+        getPinnedAppsLocked(context).toList()
+    }
 
+    private fun getPinnedAppsLocked(context: Context): MutableList<String> {
+        val cached = inMemoryPinned
+        if (cached != null) return cached
         val raw = prefs(context).getString(KEY_PINNED_APPS, "") ?: ""
-        val list = if (raw.isBlank()) {
-            mutableListOf()
-        } else {
-            raw.split(DELIMITER).filter { it.isNotBlank() }.toMutableList()
-        }
-        inMemoryPinned = list
-        return list.toList()
+        return (if (raw.isBlank()) mutableListOf() else raw.split(DELIMITER).filter { it.isNotBlank() }.toMutableList())
+            .also { inMemoryPinned = it }
     }
 
     fun isPinned(context: Context, packageName: String): Boolean =
         getPinnedApps(context).contains(packageName)
 
     fun togglePinned(context: Context, packageName: String): Boolean {
-        val current = getPinnedApps(context).toMutableList()
-        val added: Boolean
-        if (current.contains(packageName)) {
-            current.remove(packageName)
-            added = false
-        } else {
-            current.add(packageName)
-            addFavorite(context, packageName)
-            added = true
+        val added = synchronized(prefsLock) {
+            val current = getPinnedAppsLocked(context)
+            val isAdding: Boolean
+            if (current.contains(packageName)) {
+                current.remove(packageName)
+                isAdding = false
+            } else {
+                current.add(packageName)
+                val favs = getFavoriteAppsLocked(context)
+                if (!favs.contains(packageName)) {
+                    favs.add(packageName)
+                    saveFavoritesLocked(context, favs)
+                }
+                isAdding = true
+            }
+            savePinnedLocked(context, current)
+            isAdding
         }
-        savePinned(context, current)
+        notifyChanged()
         return added
     }
 
-    fun setPinnedApps(context: Context, packageNames: List<String>) {
-        savePinned(context, packageNames.distinct())
+    fun removePinned(context: Context, packageName: String) {
+        val changed = synchronized(prefsLock) {
+            val current = getPinnedAppsLocked(context)
+            val didChange = current.remove(packageName)
+            if (didChange) savePinnedLocked(context, current)
+            didChange
+        }
+        if (changed) notifyChanged()
     }
 
-    private fun savePinned(context: Context, list: List<String>) {
-        inMemoryPinned = list.toMutableList()
-        prefs(context).edit().putString(KEY_PINNED_APPS, list.joinToString(DELIMITER)).apply()
+    fun setPinnedApps(context: Context, packageNames: List<String>) {
+        synchronized(prefsLock) {
+            savePinnedLocked(context, packageNames.distinct().toMutableList())
+        }
         notifyChanged()
+    }
+
+    private fun savePinnedLocked(context: Context, list: MutableList<String>) {
+        inMemoryPinned = list
+        prefs(context).edit().putString(KEY_PINNED_APPS, list.joinToString(DELIMITER)).apply()
     }
 
     fun hasInitializedAllApps(context: Context): Boolean =

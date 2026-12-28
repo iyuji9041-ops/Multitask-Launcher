@@ -59,18 +59,20 @@ class MultitaskTileService : TileService() {
             val openApp = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pending = android.app.PendingIntent.getActivity(
-                    this,
-                    0,
-                    openApp,
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                startActivityAndCollapse(pending)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivity(openApp)
-            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val pending = android.app.PendingIntent.getActivity(
+                        this,
+                        0,
+                        openApp,
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    startActivityAndCollapse(pending)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivity(openApp)
+                }
+            } catch (_: Exception) {}
             return
         }
 
@@ -88,14 +90,22 @@ class MultitaskTileService : TileService() {
             action = if (willRun) FloatingService.ACTION_START else FloatingService.ACTION_STOP
         }
 
-        if (willRun) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
+        val started = try {
+            if (willRun) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent)
+                } else {
+                    startService(serviceIntent)
+                }
             } else {
                 startService(serviceIntent)
             }
-        } else {
-            startService(serviceIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!started) {
+            refreshTile()
         }
     }
 }

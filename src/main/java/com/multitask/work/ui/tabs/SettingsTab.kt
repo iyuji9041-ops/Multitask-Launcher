@@ -1,30 +1,36 @@
 package com.multitask.work.ui.tabs
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,16 +45,18 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -60,16 +68,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import com.multitask.work.LauncherPreferences
 import com.multitask.work.R
 import com.multitask.work.WindowLaunchHelper
 import com.multitask.work.ui.components.AdaptiveCenteredColumn
 import com.multitask.work.ui.components.BentoCard
 import com.multitask.work.ui.components.BentoIconBadge
 import com.multitask.work.ui.components.BentoInset
+import com.multitask.work.ui.components.LinkPill
 import com.multitask.work.ui.components.MonoBadge
 import com.multitask.work.ui.components.TactileSwitch
+import com.multitask.work.ui.components.bentoPressClickable
 import com.multitask.work.ui.theme.AppTheme
 import com.multitask.work.ui.theme.LocalBentoTokens
 import kotlin.math.roundToInt
@@ -80,285 +88,347 @@ fun SettingsTab(
     isServiceRunning: Boolean,
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
+    hasNotifPermission: Boolean,
+    isRightEdge: Boolean,
+    yFraction: Float,
     diagnostic: WindowLaunchHelper.FreeformDiagnostic,
     contentPadding: PaddingValues,
+    onScrolledChange: (Boolean) -> Unit,
     onSelectTheme: (AppTheme) -> Unit,
     onToggleService: (Boolean) -> Unit,
+    onToggleRightEdge: (Boolean) -> Unit,
+    onChangeYFraction: (Float, Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
-    onRequestAccessibilityPermission: () -> Unit
+    onRequestAccessibilityPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalBentoTokens.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val scrollState = rememberScrollState()
+    val isScrolled by remember { derivedStateOf { scrollState.value > 12 } }
+    LaunchedEffect(isScrolled) { onScrolledChange(isScrolled) }
 
     var showStabilityTips by remember { mutableStateOf(false) }
     var showA11yDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
 
-    var isRightEdge by remember { mutableStateOf(LauncherPreferences.isEdgeBarOnRight(context)) }
-    var yFraction by remember(isLandscape) {
-        mutableFloatStateOf(LauncherPreferences.getEdgeBarYFraction(context, isLandscape))
-    }
-
-    var hasNotifPermission by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    val notifLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasNotifPermission = granted
-    }
+    val totalSteps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) 4 else 3
+    val readySteps = (if (hasOverlayPermission) 1 else 0) +
+        (if (hasAccessibilityPermission) 1 else 0) +
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hasNotifPermission) 1 else 0) +
+        (if (diagnostic.isDesktopModePossible) 1 else 0)
+    val progressTarget = (readySteps.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "readinessProgress"
+    )
 
     AdaptiveCenteredColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalSpacing = 12.dp,
-        bottomPadding = contentPadding.calculateBottomPadding() + 14.dp
-    ) { isCompact, isWide ->
+            .verticalScroll(scrollState),
+        verticalSpacing = 14.dp,
+        bottomPadding = contentPadding.calculateBottomPadding() + 18.dp
+    ) { _, isWide ->
 
-        // 1. Setup & Floating Edge Handle
-        BentoCard {
-            Text(
-                text = "1. Setup & Floating Edge Handle",
-                color = tokens.accentPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
-
-            // Step 1: Display over other apps
-            SetupStepRow(
-                done = hasOverlayPermission,
-                title = "Step 1 • Display Over Other Apps",
-                subtitle = if (hasOverlayPermission) "Granted — edge handle can draw over apps." else "Required to draw floating edge handle.",
-                actionLabel = if (hasOverlayPermission) "Granted" else "Allow",
-                highlightedAction = !hasOverlayPermission,
-                onClick = onRequestOverlayPermission
-            )
-
-            HorizontalDivider(
-                color = tokens.borderHairline,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
-
-            // Step 2: Accessibility Service
-            SetupStepRow(
-                done = hasAccessibilityPermission,
-                title = "Step 2 • Accessibility Service",
-                subtitle = if (hasAccessibilityPermission) "Active — Split Screen & live transform ready." else "Required for Split Screen & live transform.",
-                actionLabel = if (hasAccessibilityPermission) "Active" else "Enable",
-                highlightedAction = !hasAccessibilityPermission,
-                onClick = { showA11yDialog = true }
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                HorizontalDivider(
-                    color = tokens.borderHairline,
-                    modifier = Modifier.padding(vertical = 10.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (!hasNotifPermission) {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StepStatusIndicator(done = hasNotifPermission)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Step 3 • Foreground Notification",
-                            color = tokens.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (hasNotifPermission) "Keeps overlay service alive reliably." else "Allow notification to keep service running.",
-                            color = tokens.textSecondary,
-                            fontSize = 10.5.sp
-                        )
-                    }
-                    TactileSwitch(
-                        checked = hasNotifPermission,
-                        onCheckedChange = {
-                            if (!hasNotifPermission) {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        }
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = tokens.borderHairline,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
-
-            // Step 4: System Freeform Mode
-            SetupStepRow(
-                done = diagnostic.isDesktopModePossible,
-                unknown = !diagnostic.isDesktopModePossible,
-                title = "Step 4 • System Freeform Mode",
-                subtitle = if (diagnostic.isDesktopModePossible) {
-                    "Freeform windows ready on your device."
-                } else {
-                    "Enable freeform windows in Dev Options."
-                },
-                actionLabel = "Dev Options",
-                highlightedAction = false,
-                onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // Highlighted Master Floating Edge Handle Switch Row
-            val edgeActive = isServiceRunning && hasOverlayPermission
-            BentoInset(
-                onClick = {
-                    if (!hasOverlayPermission) onRequestOverlayPermission()
-                    else onToggleService(!isServiceRunning)
-                },
-                accentBorder = edgeActive,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BentoIconBadge(
-                        iconRes = R.drawable.ic_nav_touchpad,
-                        size = 34.dp,
-                        iconSize = 16.dp
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Floating Edge Handle",
-                            color = tokens.textPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = when {
-                                !hasOverlayPermission -> "Grant Step 1 permission first"
-                                isServiceRunning -> "ON — Tap edge tab anytime to open panel"
-                                else -> "OFF — Switch on to show screen border handle"
-                            },
-                            color = tokens.textSecondary,
-                            fontSize = 10.5.sp
-                        )
-                    }
-                    TactileSwitch(
-                        checked = edgeActive,
-                        onCheckedChange = { turnOn ->
-                            if (turnOn && !hasOverlayPermission) onRequestOverlayPermission()
-                            else onToggleService(turnOn)
-                        }
-                    )
-                }
-            }
-        }
-
-        // 2. Appearance / Theme Mode Selector (4 Prototype Themes)
+        // 1. System Calibration Card (matches HTML progress bar + rows)
         BentoCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "2. Theme Style",
-                        color = tokens.accentPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold
+                Text(
+                    text = "System Calibration",
+                    color = tokens.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
+                )
+                MonoBadge(text = "$readySteps OF $totalSteps READY", isAccent = true)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(tokens.inset)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedProgress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(tokens.accentPrimary)
+                )
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = tokens.borderHairline,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CalibrationRow(
+                    iconRes = if (hasOverlayPermission) R.drawable.ic_ui_check_stroke else R.drawable.ic_ui_alert,
+                    isOk = hasOverlayPermission,
+                    isWarn = !hasOverlayPermission,
+                    title = "Display Over Other Apps",
+                    subtitle = if (hasOverlayPermission) "Edge handle can draw over apps" else "Required for floating handle",
+                    onClick = onRequestOverlayPermission,
+                    trailing = {
+                        if (hasOverlayPermission) {
+                            MonoBadge(text = "GRANTED", isAccent = true)
+                        } else {
+                            LinkPill(text = "Allow", onClick = onRequestOverlayPermission)
+                        }
+                    }
+                )
+
+                CalibrationRow(
+                    iconRes = if (hasAccessibilityPermission) R.drawable.ic_ui_check_stroke else R.drawable.ic_ui_accessibility,
+                    isOk = hasAccessibilityPermission,
+                    isWarn = !hasAccessibilityPermission,
+                    title = "Accessibility Service",
+                    subtitle = if (hasAccessibilityPermission) "Split screen & live transform ready" else "Needed for Split Screen & transform",
+                    onClick = { showA11yDialog = true },
+                    trailing = {
+                        if (hasAccessibilityPermission) {
+                            MonoBadge(text = "ACTIVE", isAccent = true)
+                        } else {
+                            LinkPill(text = "Enable", onClick = { showA11yDialog = true })
+                        }
+                    }
+                )
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    CalibrationRow(
+                        iconRes = R.drawable.ic_ui_bell,
+                        isOk = hasNotifPermission,
+                        isWarn = false,
+                        title = "Foreground Notification",
+                        subtitle = if (hasNotifPermission) "Keeps overlay service alive reliably" else "Tap to allow notifications",
+                        onClick = onRequestNotificationPermission,
+                        trailing = {
+                            TactileSwitch(
+                                checked = hasNotifPermission,
+                                onCheckedChange = { onRequestNotificationPermission() }
+                            )
+                        }
                     )
+                }
+
+                CalibrationRow(
+                    iconRes = if (diagnostic.isDesktopModePossible) R.drawable.ic_ui_check_stroke else R.drawable.ic_ui_alert,
+                    isOk = diagnostic.isDesktopModePossible,
+                    isWarn = !diagnostic.isDesktopModePossible,
+                    title = "System Freeform Mode",
+                    subtitle = if (diagnostic.isDesktopModePossible) "Ready on this device" else "Enable in Developer Options",
+                    onClick = {
+                        val opened = WindowLaunchHelper.safeStartActivity(
+                            context,
+                            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                            fallbackIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                        if (!opened) {
+                            Toast.makeText(context, "Open Android Developer Options > Freeform", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    trailing = {
+                        LinkPill(
+                            text = "Dev Options",
+                            onClick = {
+                                val opened = WindowLaunchHelper.safeStartActivity(
+                                    context,
+                                    Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                    fallbackIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                                if (!opened) {
+                                    Toast.makeText(context, "Open Android Developer Options > Freeform", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
+                )
+
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = tokens.borderHairline,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                val edgeActive = isServiceRunning && hasOverlayPermission
+                val sideLower = if (isRightEdge) "right" else "left"
+                CalibrationRow(
+                    iconRes = R.drawable.ic_ui_panel,
+                    isOk = edgeActive,
+                    isWarn = false,
+                    title = "Floating Edge Handle",
+                    subtitle = if (edgeActive) "Visible on $sideLower border" else "Hidden on screen border",
+                    onClick = {
+                        if (!hasOverlayPermission) onRequestOverlayPermission()
+                        else onToggleService(!isServiceRunning)
+                    },
+                    trailing = {
+                        TactileSwitch(
+                            checked = edgeActive,
+                            onCheckedChange = { turnOn ->
+                                if (turnOn && !hasOverlayPermission) onRequestOverlayPermission()
+                                else onToggleService(turnOn)
+                            }
+                        )
+                    }
+                )
+            }
+        }
+
+        // 2. Theme Style — 2x2 Visual Mini-Preview Swatches (matches HTML!)
+        BentoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = "Applies across app & floating overlay panel",
+                        text = "Theme Style",
+                        color = tokens.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Applies across app & edge panel",
                         color = tokens.textSecondary,
-                        fontSize = 10.5.sp
+                        fontSize = 12.sp
                     )
                 }
                 MonoBadge(text = "4 THEMES")
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             val cols = if (isWide) 4 else 2
-            val themeRows = AppTheme.entries.chunked(cols)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                themeRows.forEach { row ->
+            val rows = AppTheme.entries.chunked(cols)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         row.forEach { themeItem ->
                             val selected = activeTheme == themeItem
+                            val borderColor by animateColorAsState(
+                                targetValue = if (selected) tokens.accentPrimary else Color.Transparent,
+                                animationSpec = tween(220),
+                                label = "themeCardBorder"
+                            )
                             Surface(
-                                shape = RoundedCornerShape(tokens.innerRadius),
-                                color = if (selected) tokens.accentSoft else tokens.inset,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) tokens.accentPrimary else tokens.borderHairline
-                                ),
+                                shape = RoundedCornerShape(18.dp),
+                                color = tokens.cardElevated,
+                                border = BorderStroke(1.5.dp, borderColor),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(tokens.innerRadius))
-                                    .clickable { onSelectTheme(themeItem) }
+                                    .bentoPressClickable(pressedScale = 0.96f) {
+                                        onSelectTheme(themeItem)
+                                    }
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(
-                                        horizontal = if (isCompact) 9.dp else 11.dp,
-                                        vertical = 10.dp
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    // Mini UI Swatch Preview
+                                    Column(
                                         modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(themeItem.dotColor)
-                                            .border(1.dp, tokens.borderStrong, CircleShape)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(themeItem.swatchCanvas)
+                                            .border(0.5.dp, Color(0x33808080), RoundedCornerShape(12.dp))
+                                            .padding(7.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.6f)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(themeItem.swatchBar)
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(18.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(themeItem.swatchCard)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(22.dp)
+                                                    .height(18.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(themeItem.dotColor)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(
                                             text = themeItem.title,
-                                            color = if (selected) tokens.accentPrimary else tokens.textPrimary,
-                                            fontSize = if (isCompact) 11.sp else 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            color = tokens.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(
-                                            text = themeItem.subtitle,
-                                            color = tokens.textMuted,
-                                            fontSize = 9.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(tokens.accentPrimary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_ui_check_stroke),
+                                                    contentDescription = "Selected",
+                                                    tint = tokens.accentPrimaryInk,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                            }
+                                        }
                                     }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = themeItem.subtitle,
+                                        color = tokens.textSecondary,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -367,145 +437,155 @@ fun SettingsTab(
             }
         }
 
-        // 3. Edge Handle Dock & Position
+        // 3. Edge Handle Calibration with Live Mini-Phone Preview (matches HTML!)
         BentoCard {
-            Text(
-                text = "3. Edge Handle Dock & Position",
-                color = tokens.accentPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Edge Handle Calibration",
+                    color = tokens.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Live dock side & vertical position",
+                    color = tokens.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Dock on Right Screen Edge",
-                        color = tokens.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isRightEdge) "Edge handle is docked to the right edge" else "Edge handle is docked to the left edge",
-                        color = tokens.textSecondary,
-                        fontSize = 10.5.sp
-                    )
-                }
-                TactileSwitch(
-                    checked = isRightEdge,
-                    onCheckedChange = { onRight ->
-                        isRightEdge = onRight
-                        LauncherPreferences.setEdgeBarOnRight(context, onRight)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Dock on Right Edge",
+                                color = tokens.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (isRightEdge) "Currently on right edge" else "Currently on left edge",
+                                color = tokens.textSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TactileSwitch(
+                            checked = isRightEdge,
+                            onCheckedChange = onToggleRightEdge
+                        )
                     }
-                )
-            }
 
-            HorizontalDivider(
-                color = tokens.borderHairline,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isLandscape) "Landscape Position (Y%)" else "Portrait Position (Y%)",
+                                color = tokens.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            )
+                            MonoBadge(
+                                text = "${(yFraction * 100f).roundToInt()}%",
+                                isAccent = true
+                            )
+                        }
+                        Slider(
+                            value = yFraction.coerceIn(0.14f, 0.78f),
+                            onValueChange = { newVal ->
+                                onChangeYFraction(newVal, isLandscape)
+                            },
+                            valueRange = 0.14f..0.78f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = tokens.accentPrimary,
+                                activeTrackColor = tokens.accentPrimary,
+                                inactiveTrackColor = tokens.inset
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("TOP", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                            Text("MID", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                            Text("BOT", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isLandscape) "Landscape Position (Y%)" else "Portrait Position (Y%)",
-                    color = tokens.textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                // Live Animated Mini-Phone Preview
+                LiveMiniPhonePreview(
+                    isRightEdge = isRightEdge,
+                    yFraction = yFraction.coerceIn(0.14f, 0.78f),
+                    enabled = isServiceRunning && hasOverlayPermission
                 )
-                MonoBadge(
-                    text = "${(yFraction * 100f).roundToInt()}%",
-                    backgroundColor = tokens.inset,
-                    textColor = tokens.accentPrimary,
-                    borderColor = tokens.borderHairline
-                )
-            }
-
-            Slider(
-                value = yFraction.coerceIn(0.14f, 0.78f),
-                onValueChange = { newVal ->
-                    yFraction = newVal
-                    LauncherPreferences.setEdgeBarYFraction(context, newVal, isLandscape)
-                },
-                valueRange = 0.14f..0.78f,
-                colors = SliderDefaults.colors(
-                    thumbColor = tokens.accentPrimary,
-                    activeTrackColor = tokens.accentPrimary,
-                    inactiveTrackColor = tokens.inset
-                )
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("TOP (14%)", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                Text("CENTER (46%)", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                Text("BOTTOM (78%)", color = tokens.textMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
             }
         }
 
-        // 4. Background Stability (Expandable Tips Drawer)
+        // 4. Background Stability Tips
         BentoCard {
-            Text(
-                text = "4. Background Stability",
-                color = tokens.accentPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showStabilityTips = !showStabilityTips },
+                    .bentoPressClickable(pressedScale = 0.985f) {
+                        showStabilityTips = !showStabilityTips
+                    },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 BentoIconBadge(
                     iconRes = R.drawable.ic_ui_battery,
                     size = 34.dp,
-                    iconSize = 16.dp
+                    iconSize = 17.dp,
+                    tint = tokens.accentPrimary,
+                    containerColor = tokens.accentSoft
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Keep Overlay Alive",
                         color = tokens.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = "Battery tips for HyperOS, MIUI & ColorOS",
                         color = tokens.textSecondary,
-                        fontSize = 10.5.sp
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(tokens.accentSoft)
-                        .clickable { showStabilityTips = !showStabilityTips }
-                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = if (showStabilityTips) "Hide" else "Tips",
-                        color = tokens.accentPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                LinkPill(
+                    text = if (showStabilityTips) "Hide" else "Tips",
+                    onClick = { showStabilityTips = !showStabilityTips }
+                )
             }
 
             AnimatedVisibility(visible = showStabilityTips) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
+                Column(modifier = Modifier.padding(top = 12.dp)) {
                     BentoInset(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -520,8 +600,8 @@ fun SettingsTab(
                                         append("Enable Autostart and set Battery Saver to \"No restrictions\".")
                                     }
                                 },
-                                fontSize = 10.5.sp,
-                                lineHeight = 15.sp
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
                             )
                             Text(
                                 text = buildAnnotatedString {
@@ -532,26 +612,21 @@ fun SettingsTab(
                                         append("Allow Background Running and lock Multitask Launcher in Recent Apps tray.")
                                     }
                                 },
-                                fontSize = 10.5.sp,
-                                lineHeight = 15.sp
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Open App Battery Settings →",
-                                color = tokens.accentPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                Uri.fromParts("package", context.packageName, null)
-                                            )
+                            LinkPill(
+                                text = "App Battery Settings",
+                                onClick = {
+                                    WindowLaunchHelper.safeStartActivity(
+                                        context,
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null)
                                         )
-                                    }
-                                    .padding(vertical = 2.dp)
+                                    )
+                                }
                             )
                         }
                     }
@@ -559,7 +634,7 @@ fun SettingsTab(
             }
         }
 
-        // 5. Privacy & Data Policy
+        // 5. Privacy & Offline Guarantee
         BentoCard(onClick = { showPrivacyDialog = true }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -567,25 +642,25 @@ fun SettingsTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "5. Privacy & Data Policy",
-                    color = tokens.accentPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
+                    text = "Privacy & Data Policy",
+                    color = tokens.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
-                MonoBadge(text = "ZERO NETWORK")
+                MonoBadge(text = "ZERO NETWORK", isAccent = true)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Multitask Launcher requests zero internet permissions. Installed app icons and package names stay strictly on your local device memory.",
+                text = "Zero internet permissions. Installed app icons and package names stay strictly on your local device memory.",
                 color = tokens.textSecondary,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
+                fontSize = 12.sp,
+                lineHeight = 17.sp
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "View full offline guarantee →",
+                text = "View offline guarantee →",
                 color = tokens.accentPrimary,
-                fontSize = 10.5.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -637,7 +712,8 @@ fun SettingsTab(
                 OutlinedButton(
                     onClick = {
                         showA11yDialog = false
-                        context.startActivity(
+                        WindowLaunchHelper.safeStartActivity(
+                            context,
                             Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", context.packageName, null)
@@ -664,6 +740,7 @@ fun SettingsTab(
                         color = tokens.textPrimary
                     )
                     Text("• 100% Offline: Zero INTERNET permission declared in AndroidManifest.", color = tokens.textSecondary, fontSize = 13.sp)
+                    Text("• No Cloud Backup: Shared preferences are explicitly excluded from cloud backups.", color = tokens.textSecondary, fontSize = 13.sp)
                     Text("• Installed Apps List: Used locally in RAM only to show launch shortcuts.", color = tokens.textSecondary, fontSize = 13.sp)
                     Text("• Accessibility Service: Used strictly to trigger Split Screen and read active foreground package name. Screen text or UI content is never inspected or stored.", color = tokens.textSecondary, fontSize = 13.sp)
                     Text("• No Ads, No Telemetry, No Analytics.", color = tokens.textSecondary, fontSize = 13.sp)
@@ -685,100 +762,119 @@ fun SettingsTab(
 }
 
 @Composable
-private fun StepStatusIndicator(
-    done: Boolean,
-    unknown: Boolean = false
-) {
-    val tokens = LocalBentoTokens.current
-    val bg = when {
-        done -> tokens.accentSoft
-        unknown -> tokens.inset
-        else -> tokens.dangerBg
-    }
-    val fg = when {
-        done -> tokens.accentPrimary
-        unknown -> tokens.textSecondary
-        else -> tokens.dangerText
-    }
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .then(
-                if (unknown) Modifier.border(1.dp, tokens.borderStrong, CircleShape) else Modifier
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (done) {
-            Icon(
-                painter = painterResource(R.drawable.ic_ui_check),
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(12.dp)
-            )
-        } else {
-            Text(
-                text = if (unknown) "?" else "!",
-                color = fg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-@Composable
-private fun SetupStepRow(
-    done: Boolean,
-    unknown: Boolean = false,
+private fun CalibrationRow(
+    iconRes: Int,
+    isOk: Boolean,
+    isWarn: Boolean,
     title: String,
     subtitle: String,
-    actionLabel: String,
-    highlightedAction: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit
 ) {
     val tokens = LocalBentoTokens.current
+    val iconTint = when {
+        isWarn -> tokens.warningText
+        isOk -> tokens.accentPrimary
+        else -> tokens.textSecondary
+    }
+    val iconBg = when {
+        isWarn -> tokens.warningBg
+        isOk -> tokens.accentSoft
+        else -> tokens.cardElevated
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .bentoPressClickable(pressedScale = 0.985f, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        StepStatusIndicator(done = done, unknown = unknown)
+        BentoIconBadge(
+            iconRes = iconRes,
+            size = 34.dp,
+            iconSize = 16.dp,
+            tint = iconTint,
+            containerColor = iconBg
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = tokens.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 color = tokens.textSecondary,
-                fontSize = 10.5.sp
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        trailing()
+    }
+}
+
+@Composable
+private fun LiveMiniPhonePreview(
+    isRightEdge: Boolean,
+    yFraction: Float,
+    enabled: Boolean
+) {
+    val tokens = LocalBentoTokens.current
+    val handleAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.25f,
+        animationSpec = tween(220),
+        label = "miniHandleAlpha"
+    )
+    val handleHeight = 28.dp
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .width(74.dp)
+            .height(138.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(tokens.inset)
+            .border(1.5.dp, tokens.borderStrong, RoundedCornerShape(16.dp))
+    ) {
+        // Mini speaker/notch pill
         Box(
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 7.dp)
+                .width(18.dp)
+                .height(3.dp)
                 .clip(CircleShape)
-                .background(if (highlightedAction) tokens.accentPrimary else tokens.inset)
-                .border(
-                    1.dp,
-                    if (highlightedAction) tokens.accentPrimary else tokens.borderStrong,
-                    CircleShape
-                )
-                .clickable(onClick = onClick)
-                .padding(horizontal = 11.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = actionLabel,
-                color = if (highlightedAction) tokens.accentPrimaryInk else tokens.textSecondary,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
+                .background(tokens.borderStrong)
+        )
+
+        val targetX = if (isRightEdge) maxWidth - 7.dp else 3.dp
+        val xOffset by animateDpAsState(
+            targetValue = targetX,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "miniHandleX"
+        )
+        val usableH = (maxHeight - handleHeight).coerceAtLeast(0.dp)
+        val yOffset by animateDpAsState(
+            targetValue = usableH * yFraction,
+            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+            label = "miniHandleY"
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = xOffset, y = yOffset)
+                .width(4.dp)
+                .height(handleHeight)
+                .alpha(handleAlpha)
+                .clip(CircleShape)
+                .background(tokens.accentPrimary)
+        )
     }
 }
